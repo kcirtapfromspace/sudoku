@@ -69,7 +69,7 @@ class GameManager: ObservableObject {
         /// Offline dependencies for previews, UI automation and unit tests.
         static var isolated: Dependencies {
             let cache = PuzzleCache(index: FoundPuzzleIndex(defaults: UserDefaults(suiteName: UUID().uuidString)!),
-                                    fetch: { _, _ in .offline }, register: { _ in nil })
+                                    fetch: { _, _ in .offline }, register: nil)
             let puzzle = "530070000600195000098000060800060003400803001700020006060000280000419005000080079"
             return Dependencies(
                 nextPuzzle: { request, previous in

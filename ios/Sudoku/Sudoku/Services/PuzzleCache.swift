@@ -13,7 +13,7 @@ actor PuzzleCache {
 
     private let index: FoundPuzzleIndex
     private let fetch: @Sendable (Request, Set<String>) async -> PuzzleAPIService.Selection
-    private let register: @Sendable (FoundPuzzle) async -> PuzzleAPIService.Receipt?
+    private let register: (@Sendable (FoundPuzzle) async -> PuzzleAPIService.Receipt?)?
     private let generate: @Sendable (Request) async -> SudokuGame
     private let reserves: @Sendable (Request) -> [FoundPuzzle]
     private var ready: [Request: FoundPuzzle] = [:]
@@ -22,7 +22,7 @@ actor PuzzleCache {
 
     init(index: FoundPuzzleIndex, fetch: @escaping @Sendable (Request, Set<String>) async -> PuzzleAPIService.Selection = {
         await PuzzleAPIService.shared.next($0, excluding: $1)
-    }, register: @escaping @Sendable (FoundPuzzle) async -> PuzzleAPIService.Receipt? = {
+    }, register: (@Sendable (FoundPuzzle) async -> PuzzleAPIService.Receipt?)? = {
         await PuzzleAPIService.shared.register($0)
     }, generate: @escaping @Sendable (Request) async -> SudokuGame = { request in
         await Task.detached(priority: .utility) {
@@ -123,7 +123,7 @@ actor PuzzleCache {
     private func available(_ board: FoundPuzzle, offline: Bool) async -> Bool {
         guard index.entry(board.hash)?.solved != true else { return false }
         index.remember(board)
-        if !offline, let receipt = await register(board) {
+        if !offline, let receipt = await register?(board) {
             index.remember(board, published: true, solved: receipt.solved)
             return !receipt.solved
         }
