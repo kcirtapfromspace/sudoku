@@ -278,9 +278,6 @@ class GameManager: ObservableObject {
         let index = historyManager.index
         let key = index.key(for: input)
         let local = index.entry(key)?.board
-        @Sendable func decodeNew() -> SudokuGame? {
-            input.count == 8 ? gameFromShortCode(code: input) : gameFromString(puzzle: input)
-        }
         func play(_ game: SudokuGame) {
             start(game, difficulty: Difficulty.from(game.getRatedDifficulty()), imported: imported)
         }
@@ -290,7 +287,7 @@ class GameManager: ObservableObject {
             return nil
         }
         guard let lookup = dependencies.lookup else {
-            if local == nil, input.count != 64, let game = decodeNew() { play(game) }
+            if local == nil, input.count != 64, let game = Self.decodeNew(input) { play(game) }
             return nil
         }
         currentGame?.pause()
@@ -301,7 +298,7 @@ class GameManager: ObservableObject {
                 index.remember(board, published: true)
                 game = board.makeGame()
             } else if local == nil, input.count != 64 {
-                game = await Task.detached(priority: .userInitiated) { decodeNew() }.value
+                game = await Task.detached(priority: .userInitiated) { Self.decodeNew(input) }.value
             } else {
                 game = nil
             }
@@ -313,6 +310,10 @@ class GameManager: ObservableObject {
         }
         generationTask = task
         return task
+    }
+
+    private nonisolated static func decodeNew(_ input: String) -> SudokuGame? {
+        input.count == 8 ? gameFromShortCode(code: input) : gameFromString(puzzle: input)
     }
 
     func resumeGame() {
