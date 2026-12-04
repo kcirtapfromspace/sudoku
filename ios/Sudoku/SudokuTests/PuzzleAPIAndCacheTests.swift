@@ -99,9 +99,20 @@ final class PuzzleAPIAndCacheTests: XCTestCase {
         let cold = await cache.getPuzzle(difficulty: .hard)
         XCTAssertFalse(cold === catalog)
         gate.continuation.finish()
-        await cache.ensureCached(difficulty: .hard)
+        await cache.ensureCached(.tier(.hard))
         let next = await cache.getPuzzle(difficulty: .hard)
         XCTAssertTrue(next === catalog)
+    }
+
+    func testNewGameSkipsAnIdenticalReserveAndUsesTheBackgroundReplacement() async throws {
+        let previous = ServiceFixtures.game()
+        let replacement = try XCTUnwrap(StarterPuzzles.next(for: .hard))
+        let cache = PuzzleCache(fetch: { _ in replacement }, starter: { _ in previous })
+        let next = await cache.getPuzzle(.tier(.hard), excluding: previous.getPuzzleString())
+        XCTAssertTrue(next === replacement)
+        let duplicates = PuzzleCache(fetch: { _ in previous }, starter: { _ in previous })
+        let unavailable = await duplicates.getPuzzle(.tier(.hard), excluding: previous.getPuzzleString())
+        XCTAssertNil(unavailable)
     }
 
     func testConcurrentWarmupsAndStartsConsumeDistinctGames() async {
@@ -116,7 +127,7 @@ final class PuzzleAPIAndCacheTests: XCTestCase {
         let counter = Counter()
         let cache = PuzzleCache(fetch: { _ in nil }, generate: { _ in await counter.generate() }, starter: { _ in nil })
         await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<8 { group.addTask { await cache.ensureCached(difficulty: .medium) } }
+            for _ in 0..<8 { group.addTask { await cache.ensureCached(.tier(.medium)) } }
         }
         let count = await counter.count
         XCTAssertEqual(count, 1)
@@ -129,7 +140,7 @@ final class PuzzleAPIAndCacheTests: XCTestCase {
     func testOfflineRefillAndMissingBundleStillProducePlayableGames() async {
         let replacement = StarterPuzzles.next(for: .hard, defaults: ServiceFixtures.defaults())!
         let cache = PuzzleCache(fetch: { _ in nil }, generate: { _ in ServiceFixtures.game() }, starter: { _ in replacement })
-        await cache.prefetch(difficulty: .hard).value
+        await cache.prefetch(.tier(.hard)).value
         let result = await cache.getPuzzle(difficulty: .hard)
         XCTAssertTrue(result === replacement)
         let offline = PuzzleCache(fetch: { _ in nil }, starter: { _ in nil })

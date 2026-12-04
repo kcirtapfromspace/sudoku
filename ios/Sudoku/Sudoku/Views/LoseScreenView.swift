@@ -21,18 +21,20 @@ struct LoseScreenView: View {
     let mistakes: Int
     let onDismiss: () -> Void
     let onRetry: () -> Void
+    let onNewGame: () -> Void
 
     @State private var message: String = loseMessages.randomElement()!
     @StateObject private var presentation: CompletionScenePresentation
 
     init(time: TimeInterval, difficulty: Difficulty, mistakes: Int,
-         onDismiss: @escaping () -> Void, onRetry: @escaping () -> Void,
+         onDismiss: @escaping () -> Void, onRetry: @escaping () -> Void, onNewGame: @escaping () -> Void,
          presentation: CompletionScenePresentation = CompletionScenePresentation(makeScene: { LoseParticleScene() })) {
         self.time = time
         self.difficulty = difficulty
         self.mistakes = mistakes
         self.onDismiss = onDismiss
         self.onRetry = onRetry
+        self.onNewGame = onNewGame
         _presentation = StateObject(wrappedValue: presentation)
     }
 
@@ -58,66 +60,11 @@ struct LoseScreenView: View {
 
             // Content
             if presentation.isVisible {
-                VStack(spacing: 30) {
-                    Spacer()
-
-                    // Broken heart icon
-                    Text("💔")
-                        .font(.system(size: 70))
-                        .opacity(0.8)
-
-                    // Lose message
-                    Text(message)
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [.gray, .white.opacity(0.6)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .multilineTextAlignment(.center)
-
-                    // Stats
-                    VStack(spacing: 12) {
-                        HStack(spacing: 20) {
-                            LoseStatItem(icon: "clock", value: formatTime(time))
-                            LoseStatItem(icon: "xmark.circle.fill", value: "\(mistakes) mistakes")
-                        }
-                        Text(difficulty.displayName)
-                            .font(.subheadline)
-                            .foregroundStyle(.gray)
+                GeometryReader { geometry in
+                    ScrollView {
+                        resultContent
+                            .frame(maxWidth: .infinity, minHeight: geometry.size.height)
                     }
-                    .padding(.top, 10)
-
-                    Spacer()
-
-                    // Buttons
-                    VStack(spacing: 16) {
-                        Button {
-                            onRetry()
-                        } label: {
-                            Label("Try Again", systemImage: "arrow.clockwise")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding()
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .fill(Color.blue.opacity(0.8))
-                                )
-                                .foregroundStyle(.white)
-                        }
-
-                        Button {
-                            onDismiss()
-                        } label: {
-                            Text("Main Menu")
-                                .font(.subheadline)
-                                .foregroundStyle(.gray)
-                        }
-                    }
-                    .padding(.horizontal, 40)
-                    .padding(.bottom, 40)
                 }
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
@@ -127,6 +74,76 @@ struct LoseScreenView: View {
         }
         .onDisappear {
             presentation.stop()
+        }
+    }
+
+    private var resultContent: some View {
+        VStack(spacing: 30) {
+            Spacer()
+
+            // Broken heart icon
+            Text("💔")
+                .font(.system(size: 70))
+                .opacity(0.8)
+
+            // Lose message
+            Text(message)
+                .font(.system(size: 32, weight: .bold, design: .rounded))
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [.gray, .white.opacity(0.6)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .multilineTextAlignment(.center)
+
+            // Stats
+            VStack(spacing: 12) {
+                HStack(spacing: 20) {
+                    LoseStatItem(icon: "clock", value: formatTime(time))
+                    LoseStatItem(icon: "xmark.circle.fill", value: "\(mistakes) mistakes")
+                }
+                Text(difficulty.displayName)
+                    .font(.subheadline)
+                    .foregroundStyle(.gray)
+            }
+            .padding(.top, 10)
+
+            Spacer()
+
+            // Buttons
+            VStack(spacing: 16) {
+                Button {
+                    onRetry()
+                } label: {
+                    Label("Try Again", systemImage: "arrow.clockwise")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(Color.blue.opacity(0.8))
+                        )
+                        .foregroundStyle(.white)
+                }
+
+                Button(action: onNewGame) {
+                    Label("New Game", systemImage: "plus")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                .foregroundStyle(.white)
+
+                Button(action: onDismiss) {
+                    Text("Main Menu")
+                        .font(.subheadline)
+                        .foregroundStyle(.gray)
+                }
+            }
+            .padding(.horizontal, 40)
+            .padding(.bottom, 40)
         }
     }
 
@@ -216,6 +233,7 @@ class LoseParticleScene: SKScene {
         difficulty: .hard,
         mistakes: 3,
         onDismiss: {},
-        onRetry: {}
+        onRetry: {},
+        onNewGame: {}
     )
 }

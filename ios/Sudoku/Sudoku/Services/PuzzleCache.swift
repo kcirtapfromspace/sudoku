@@ -4,9 +4,13 @@ import Foundation
 actor PuzzleCache {
     static let shared = PuzzleCache()
 
-    private enum Request: Hashable {
+    enum Request: Hashable {
         case tier(Difficulty)
         case rating(Float)
+
+        init(difficulty: Difficulty, seRating: Float) {
+            self = DifficultyChoice.all.contains { $0.rating == seRating } ? .rating(seRating) : .tier(difficulty)
+        }
     }
 
     private var ready: [Request: SudokuGame] = [:]
@@ -35,28 +39,46 @@ actor PuzzleCache {
     }
 
     func getPuzzle(difficulty: Difficulty) async -> SudokuGame {
-        await take(.tier(difficulty)) { starter(difficulty) }
+        await getPuzzle(.tier(difficulty))
     }
 
     func getPuzzle(targetSE: Float) async -> SudokuGame {
-        await take(.rating(targetSE)) { StarterPuzzles.next(rating: targetSE) }
+        await getPuzzle(.rating(targetSE))
     }
 
-    private func take(_ request: Request, reserve: () -> SudokuGame?) async -> SudokuGame {
+    func getPuzzle(_ request: Request) async -> SudokuGame {
         while true {
             if let game = ready.removeValue(forKey: request) {
                 _ = prepare(request)
                 return game
             }
             let task = prepare(request)
-            if let game = reserve() { return game }
+            switch request {
+            case .rating(let target):
+                if let game = StarterPuzzles.next(rating: target) { return game }
+            case .tier(let difficulty):
+                if let game = starter(difficulty) { return game }
+            }
             // Multiple callers can join a warmup, but only one takes each mutable game.
             await task.value
         }
     }
 
-    func ensureCached(difficulty: Difficulty) async {
-        let request = Request.tier(difficulty)
+    /// A cold reserve can have just one board at a rating. Give the background
+    /// generator a chance to supply another before drawing from that reserve again.
+    func getPuzzle(_ request: Request, excluding previous: String?) async -> SudokuGame? {
+        let first = await getPuzzle(request)
+        guard let previous, first.getPuzzleString() == previous else { return first }
+        for _ in 0..<3 {
+            guard !Task.isCancelled else { return nil }
+            await ensureCached(request)
+            let next = await getPuzzle(request)
+            if next.getPuzzleString() != previous { return next }
+        }
+        return nil
+    }
+
+    func ensureCached(_ request: Request) async {
         guard ready[request] == nil else { return }
         await prepare(request).value
     }
@@ -86,7 +108,7 @@ actor PuzzleCache {
     }
 
     @discardableResult
-    nonisolated func prefetch(difficulty: Difficulty) -> Task<Void, Never> {
-        Task { await ensureCached(difficulty: difficulty) }
+    nonisolated func prefetch(_ request: Request) -> Task<Void, Never> {
+        Task { await ensureCached(request) }
     }
 }

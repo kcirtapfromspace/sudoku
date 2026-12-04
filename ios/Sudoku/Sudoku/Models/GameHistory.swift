@@ -1,6 +1,19 @@
 import Foundation
 import CryptoKit
 
+/// The engine has already solved and rated each board that reaches the library.
+struct PuzzleReplayData: Codable {
+    let solution: String
+    let seRating: Float
+
+    func makeGame(puzzle: String, difficulty: Difficulty) -> SudokuGame? {
+        guard solution.utf8.count == 81, solution.utf8.allSatisfy({ (49...57).contains($0) }),
+              zip(puzzle, solution).allSatisfy({ $0 == "." || $0 == "0" || $0 == $1 }) else { return nil }
+        return gameFromPregenerated(puzzleString: puzzle, solutionString: solution,
+                                    difficulty: difficulty.rawValue, seRating: seRating)
+    }
+}
+
 /// A record of a unique puzzle that has been played
 struct PuzzleRecord: Codable, Identifiable {
     /// Unique identifier (SHA-256 hash of puzzle string)
@@ -14,6 +27,9 @@ struct PuzzleRecord: Codable, Identifiable {
 
     /// Difficulty level of the puzzle
     let difficulty: Difficulty
+
+    /// Absent in library entries written before solutions were saved.
+    var replayData: PuzzleReplayData?
 
     /// When this puzzle was first played
     let firstPlayedAt: Date

@@ -704,8 +704,14 @@ class GameViewModel: ObservableObject {
 
     // MARK: - Puzzle Fingerprint
 
-    /// Get the puzzle string via FFI (givens as digits, empty as "0")
-    /// Used for telemetry — same format the API expects
+    private(set) lazy var replayData: PuzzleReplayData = {
+        let solution = (0..<81).map { index in
+            String(game.getSolutionValue(row: UInt8(index / 9), col: UInt8(index % 9)))
+        }.joined()
+        return PuzzleReplayData(solution: solution, seRating: seRating)
+    }()
+
+    /// Canonical givens used by telemetry and the puzzle library.
     func getPuzzleString() -> String {
         return game.getPuzzleString()
     }
@@ -713,18 +719,7 @@ class GameViewModel: ObservableObject {
     /// Get the puzzle fingerprint (81-char string with givens as digits, empty as ".")
     /// Used for identifying unique puzzles in the history
     func getPuzzleFingerprint() -> String {
-        var result = ""
-        for row in 0..<9 {
-            for col in 0..<9 {
-                let cell = cells[row][col]
-                if cell.isGiven {
-                    result += "\(cell.value)"
-                } else {
-                    result += "."
-                }
-            }
-        }
-        return result
+        getPuzzleString()
     }
 
     /// Get the short code for this puzzle (8-char PuzzleId), if available

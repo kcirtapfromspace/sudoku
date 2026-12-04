@@ -22,6 +22,15 @@ enum StarterPuzzles {
         return nil
     }
 
+    static func replayData(for puzzle: String) -> PuzzleReplayData? {
+        for tier in boards.values {
+            if let board = tier.first(where: { $0.puzzle == puzzle }) {
+                return PuzzleReplayData(solution: board.solution, seRating: board.rating)
+            }
+        }
+        return nil
+    }
+
     // PuzzleCache serializes draws. Saving the cursor avoids replaying the first
     // board every time the app opens without connectivity.
     static func next(for difficulty: Difficulty, rating: Float? = nil, defaults: UserDefaults = .standard) -> SudokuGame? {

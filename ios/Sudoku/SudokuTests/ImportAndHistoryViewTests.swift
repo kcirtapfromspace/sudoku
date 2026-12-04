@@ -5,7 +5,7 @@ import ViewInspector
 
 @MainActor
 final class ImportAndHistoryViewTests: XCTestCase {
-    func testHistoryEmptyFilteredAndReplayStates() throws {
+    func testHistoryEmptyFilteredAndReplayStates() async throws {
         let history = GameHistoryManager(defaults: UserDefaults(suiteName: "HistoryView.\(UUID().uuidString)")!)
         let manager = ViewTestFixture.manager()
         let empty = GameHistoryView(historyManager: history).environmentObject(manager)
@@ -17,7 +17,11 @@ final class ImportAndHistoryViewTests: XCTestCase {
         XCTAssertEqual(rows.count, 1)
         let row = try rows[0].actualView()
         XCTAssertEqual(row.puzzle.bestTime, 125)
+        let playing = expectation(description: "Library puzzle opened")
+        let state = manager.$gameState.filter { $0 == .playing }.first().sink { _ in playing.fulfill() }
         row.onReplay()
+        await fulfillment(of: [playing], timeout: 3)
+        state.cancel()
         XCTAssertEqual(manager.gameState, .playing)
         XCTAssertEqual(manager.currentGame?.cells[0][0].value, 5)
         let filtered = GameHistoryView(historyManager: history, selectedDifficulty: .easy).environmentObject(manager)
@@ -28,7 +32,11 @@ final class ImportAndHistoryViewTests: XCTestCase {
         let invalidRow = try invalidView.inspect().find(PuzzleRowView.self).actualView()
         XCTAssertEqual(invalidRow.puzzle.id, invalid.id)
         let previous = manager.currentGame
+        let failed = expectation(description: "Unreadable puzzle reported")
+        let error = manager.$startError.filter { $0 == .replay }.first().sink { _ in failed.fulfill() }
         invalidRow.onReplay()
+        await fulfillment(of: [failed], timeout: 3)
+        error.cancel()
         XCTAssertTrue(manager.currentGame === previous)
     }
 

@@ -20,10 +20,10 @@ private enum DemoMode {
 class GameManager: ObservableObject {
     @MainActor
     struct Dependencies {
-        var generate: (Difficulty) async -> SudokuGame
-        var generateSE: (Float) async -> SudokuGame
+        var nextPuzzle: (PuzzleCache.Request, String?) async -> SudokuGame?
+        var prefetch: (PuzzleCache.Request) -> Void
         var authenticate: () -> Void
-        var recordStart: (String, Difficulty) -> Void
+        var recordStart: (GameViewModel) -> Void
         var recordResult: (String, Bool, TimeInterval?) -> Void
         var submitWin: (GameViewModel, GameStatistics) -> Void
         var submitResult: (GameViewModel, Bool) -> Void
@@ -39,13 +39,12 @@ class GameManager: ObservableObject {
                               history: GameHistoryManager, telemetry: TelemetryService,
                               posthog: PostHogService = .shared) -> Dependencies {
             Dependencies(
-                generate: { await cache.getPuzzle(difficulty: $0) },
-                generateSE: { await cache.getPuzzle(targetSE: $0) },
+                nextPuzzle: { await cache.getPuzzle($0, excluding: $1) },
+                prefetch: { cache.prefetch($0) },
                 authenticate: { gameCenter.authenticate() },
-                recordStart: { puzzleString, difficulty in
-                    _ = history.recordPuzzleStart(puzzleString: puzzleString, difficulty: difficulty)
-                    let hash = canonicalPuzzleHash(puzzleString: puzzleString)
-                    _ = posthog.captureGameStarted(puzzleHash: hash, difficulty: difficulty.rawValue)
+                recordStart: { game in
+                    let record = history.recordStart(of: game)
+                    _ = posthog.captureGameStarted(puzzleHash: record.puzzleHash, difficulty: game.difficulty.rawValue)
                 },
                 recordResult: { history.recordResult(puzzleHash: $0, won: $1, time: $2) },
                 submitWin: { game, statistics in
@@ -65,12 +64,16 @@ class GameManager: ObservableObject {
 
         /// Offline dependencies for previews, UI automation and unit tests.
         static var isolated: Dependencies {
-            let cache = PuzzleCache()
+            let cache = PuzzleCache(fetch: { _ in nil })
             let puzzle = "530070000600195000098000060800060003400803001700020006060000280000419005000080079"
-            return Dependencies(generate: { _ in gameFromString(puzzle: puzzle)! },
-                                generateSE: { await cache.getPuzzle(targetSE: $0) },
-                                authenticate: {}, recordStart: { _, _ in },
-                                recordResult: { _, _, _ in }, submitWin: { _, _ in }, submitResult: { _, _ in })
+            return Dependencies(
+                nextPuzzle: { request, previous in
+                    if case .tier = request, previous == nil { return gameFromString(puzzle: puzzle) }
+                    return await cache.getPuzzle(request, excluding: previous)
+                },
+                prefetch: { _ in }, authenticate: {}, recordStart: { _ in },
+                recordResult: { _, _, _ in }, submitWin: { _, _ in }, submitResult: { _, _ in }
+            )
         }
     }
 
@@ -82,7 +85,13 @@ class GameManager: ObservableObject {
         didSet { applyGameSettings() }
     }
     @Published var preferredNewGameRating: Float
-    @Published var showRatingUnavailable = false
+    enum StartError: String, Identifiable {
+        case rating = "Rating unavailable"
+        case newPuzzle = "Couldn't find another puzzle at this difficulty"
+        case replay = "Couldn't reopen this puzzle"
+        var id: Self { self }
+    }
+    @Published var startError: StartError?
     @Published var gameState: GameState = .menu
 
     let historyManager: GameHistoryManager
@@ -126,46 +135,91 @@ class GameManager: ObservableObject {
 
     @discardableResult
     func newGame(matching game: GameViewModel) -> Task<Void, Never> {
-        if DifficultyChoice.all.contains(where: { $0.rating == game.seRating }) {
-            return newGameWithSE(targetSE: game.seRating)
-        }
-        // An imported or older board may have a score outside the slider.
-        return newGame(difficulty: game.difficulty)
+        newGame(.init(difficulty: game.difficulty, seRating: game.seRating), excluding: game.getPuzzleFingerprint())
     }
 
     @discardableResult
     func newGame(difficulty: Difficulty) -> Task<Void, Never> {
+        newGame(.tier(difficulty))
+    }
+
+    @discardableResult
+    func newGameWithSE(targetSE: Float) -> Task<Void, Never> {
+        newGame(.rating(targetSE))
+    }
+
+    private func newGame(_ request: PuzzleCache.Request, excluding previous: String? = nil) -> Task<Void, Never> {
         generationTask?.cancel()
+        let previousState = gameState
         currentGame?.pause()
         gameState = .loading
         let task = Task {
-            let puzzle = await dependencies.generate(difficulty)
+            let puzzle = await dependencies.nextPuzzle(request, previous)
             guard !Task.isCancelled else { return }
-            start(puzzle, difficulty: difficulty)
+            guard let puzzle else {
+                gameState = previousState == .lost ? .lost : .menu
+                startError = .newPuzzle
+                return
+            }
+            switch request {
+            case .tier(let difficulty):
+                start(puzzle, difficulty: difficulty)
+            case .rating(let target):
+                guard puzzle.getSeRating() == target else {
+                    gameState = .menu
+                    startError = .rating
+                    return
+                }
+                preferredNewGameRating = target
+                defaults.set(target, forKey: preferredRatingKey)
+                start(puzzle, difficulty: DifficultyChoice(rating: target).difficulty)
+            }
         }
         generationTask = task
         return task
     }
 
+    func retryCurrentGame() {
+        guard gameState == .lost, let game = currentGame else { return }
+        generationTask?.cancel()
+        let givens = game.getPuzzleFingerprint()
+        if let puzzle = game.replayData.makeGame(puzzle: givens, difficulty: game.difficulty) {
+            startReplay(puzzle, difficulty: game.difficulty)
+        } else {
+            replay(PuzzleRecord(puzzleString: givens, difficulty: game.difficulty))
+        }
+    }
+
     @discardableResult
-    func newGameWithSE(targetSE: Float) -> Task<Void, Never> {
+    func replay(_ record: PuzzleRecord) -> Task<Void, Never> {
         generationTask?.cancel()
         currentGame?.pause()
+        let savedAnswers = record.replayData ?? currentGame.flatMap {
+            $0.getPuzzleFingerprint() == record.puzzleString ? $0.replayData : nil
+        }
         gameState = .loading
         let task = Task {
-            let puzzle = await dependencies.generateSE(targetSE)
             guard !Task.isCancelled else { return }
-            guard puzzle.getSeRating() == targetSE else {
+            let puzzle = await Task.detached(priority: .userInitiated) {
+                let data = savedAnswers ?? StarterPuzzles.replayData(for: record.puzzleString)
+                return data?.makeGame(puzzle: record.puzzleString, difficulty: record.difficulty)
+                    ?? gameFromString(puzzle: record.puzzleString)
+            }.value
+            guard !Task.isCancelled else { return }
+            guard let puzzle else {
                 gameState = .menu
-                showRatingUnavailable = true
+                startError = .replay
                 return
             }
-            preferredNewGameRating = targetSE
-            defaults.set(targetSE, forKey: preferredRatingKey)
-            start(puzzle, difficulty: DifficultyChoice(rating: targetSE).difficulty)
+            startReplay(puzzle, difficulty: record.difficulty)
         }
         generationTask = task
         return task
+    }
+
+    private func startReplay(_ puzzle: SudokuGame, difficulty: Difficulty) {
+        start(puzzle, difficulty: difficulty)
+        dependencies.prefetch(.init(difficulty: difficulty, seRating: puzzle.getSeRating()))
     }
 
     private func start(_ puzzle: SudokuGame, difficulty: Difficulty, imported: ImportedPuzzleData? = nil) {
@@ -190,7 +244,7 @@ class GameManager: ObservableObject {
         automaticallyPaused = false
         gameState = .playing
         saveCurrentGame()
-        dependencies.recordStart(game.getPuzzleFingerprint(), difficulty)
+        dependencies.recordStart(game)
     }
 
     func loadSharedPuzzle(_ puzzleString: String) {

@@ -46,20 +46,27 @@ class GameHistoryManager: ObservableObject {
     }
 
     /// Record a puzzle being started
+    @discardableResult
+    func recordStart(of game: GameViewModel) -> PuzzleRecord {
+        recordPuzzleStart(puzzleString: game.getPuzzleFingerprint(), difficulty: game.difficulty, replayData: game.replayData)
+    }
+
     /// Returns the existing record if puzzle was played before, or creates a new one
     @discardableResult
-    func recordPuzzleStart(puzzleString: String, difficulty: Difficulty) -> PuzzleRecord {
+    func recordPuzzleStart(puzzleString: String, difficulty: Difficulty, replayData: PuzzleReplayData? = nil) -> PuzzleRecord {
         let hash = PuzzleRecord.generateHash(from: puzzleString)
 
         if var existing = puzzles[hash] {
             existing.lastPlayedAt = Date()
             existing.playCount += 1
+            if let replayData { existing.replayData = replayData }
             puzzles[hash] = existing
             stats.totalPlays += 1
             save()
             return existing
         } else {
-            let newRecord = PuzzleRecord(puzzleString: puzzleString, difficulty: difficulty)
+            var newRecord = PuzzleRecord(puzzleString: puzzleString, difficulty: difficulty)
+            newRecord.replayData = replayData
             puzzles[hash] = newRecord
             stats.totalPuzzles += 1
             stats.totalPlays += 1

@@ -36,6 +36,41 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 10))
     }
 
+    func testLibraryReplayAndRetryOpenTheOriginalBoard() {
+        launch(puzzle: puzzle)
+        let cell = app.buttons["Cell_0_2"]
+        XCTAssertTrue(cell.waitForExistence(timeout: 10))
+        cell.tap()
+        app.buttons["Digit4"].tap()
+        app.buttons["Pause"].tap()
+        app.buttons["Save & Exit"].tap()
+        app.buttons["Progress"].tap()
+        app.tabBars.buttons["Library"].tap()
+        app.buttons["Replay puzzle"].tap()
+        XCTAssertTrue(cell.waitForExistence(timeout: 5))
+        XCTAssertEqual(cell.value as? String, "Empty")
+        XCTAssertEqual(app.buttons["Cell_0_0"].value as? String, "5. Given")
+
+        for action in ["Try Again", "New Game"] {
+            cell.tap()
+            for digit in [1, 2, 3] { app.buttons["Digit\(digit)"].tap() }
+            XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["New Game"].exists)
+            app.buttons[action].tap()
+            XCTAssertTrue(cell.waitForExistence(timeout: 10))
+            if action == "Try Again" {
+                XCTAssertEqual(cell.value as? String, "Empty")
+                XCTAssertEqual(app.buttons["Cell_0_0"].value as? String, "5. Given")
+            } else {
+                let unchanged = puzzle.enumerated().allSatisfy { index, digit in
+                    let value = app.buttons["Cell_\(index / 9)_\(index % 9)"].value as? String
+                    return value == (digit == "0" ? "Empty" : "\(digit). Given")
+                }
+                XCTAssertFalse(unchanged)
+            }
+        }
+    }
+
     func testCaptureAllScreenshots() {
         launch(puzzle: puzzle)
         XCTAssertTrue(app.buttons["Cell_0_2"].waitForExistence(timeout: 10))

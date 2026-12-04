@@ -49,10 +49,11 @@ final class ContentNavigationTests: XCTestCase {
         manager.currentGame = try ViewTestFixture.game()
         manager.gameState = .lost
         let loss = try view.inspect().find(LoseScreenView.self).actualView()
+        let originalBoard = manager.currentGame?.getPuzzleFingerprint()
         loss.onRetry()
         await waitForPlaying(manager)
         XCTAssertEqual(manager.gameState, .playing)
-        XCTAssertNotNil(manager.currentGame)
+        XCTAssertEqual(manager.currentGame?.getPuzzleFingerprint(), originalBoard)
         manager.gameState = .lost
         try view.inspect().find(LoseScreenView.self).actualView().onDismiss()
         XCTAssertEqual(manager.gameState, .menu)
@@ -70,6 +71,8 @@ final class ContentNavigationTests: XCTestCase {
         try win.inspect().find(button: "Main Menu").tap()
         XCTAssertEqual(manager.gameState, .menu)
         let loss = LoseOverlay(game: game).environmentObject(manager)
+        manager.currentGame = game
+        manager.gameState = .lost
         XCTAssertNoThrow(try loss.inspect().find(text: "GAME OVER"))
         try loss.inspect().find(button: "Try Again").tap()
         await waitForPlaying(manager)

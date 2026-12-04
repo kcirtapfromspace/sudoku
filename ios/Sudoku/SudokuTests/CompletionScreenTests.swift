@@ -88,15 +88,21 @@ final class CompletionScreenTests: XCTestCase {
 
     func testLossScreenRendersStatsRetryAndMenuAndReleasesScene() throws {
         var retried = 0
+        var newGames = 0
         var dismissed = 0
         let presentation = CompletionScenePresentation { LoseParticleScene() }
         let view = LoseScreenView(time: 245, difficulty: .hard, mistakes: 3,
-                                  onDismiss: { dismissed += 1 }, onRetry: { retried += 1 }, presentation: presentation)
+                                  onDismiss: { dismissed += 1 }, onRetry: { retried += 1 },
+                                  onNewGame: { newGames += 1 }, presentation: presentation)
         XCTAssertThrowsError(try view.inspect().find(button: "Try Again"))
         try view.inspect().find(ViewType.ZStack.self).callOnAppear()
         XCTAssertEqual(try view.inspect().find(text: "4:05").string(), "4:05")
         XCTAssertEqual(try view.inspect().find(text: "3 mistakes").string(), "3 mistakes")
         try view.inspect().find(button: "Try Again").tap()
+        XCTAssertEqual(retried, 1)
+        XCTAssertEqual(newGames, 0)
+        try view.inspect().find(button: "New Game").tap()
+        XCTAssertEqual(newGames, 1)
         XCTAssertEqual(retried, 1)
         XCTAssertEqual(dismissed, 0)
         try view.inspect().find(button: "Main Menu").tap()
@@ -104,7 +110,7 @@ final class CompletionScreenTests: XCTestCase {
         try ViewTestFixture.render(view)
         try view.inspect().find(ViewType.ZStack.self).callOnDisappear()
         XCTAssertNil(presentation.scene)
-        let defaultView = LoseScreenView(time: 0, difficulty: .easy, mistakes: 1, onDismiss: {}, onRetry: {})
+        let defaultView = LoseScreenView(time: 0, difficulty: .easy, mistakes: 1, onDismiss: {}, onRetry: {}, onNewGame: {})
         try defaultView.inspect().find(ViewType.ZStack.self).callOnAppear()
         try defaultView.inspect().find(ViewType.ZStack.self).callOnDisappear()
         let defaultWin = WinScreenView(time: 0, difficulty: .easy, hintsUsed: 0, mistakes: 0, seRating: 1.5, onDismiss: {})

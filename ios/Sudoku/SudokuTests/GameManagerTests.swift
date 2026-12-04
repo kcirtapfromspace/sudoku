@@ -36,7 +36,7 @@ final class GameManagerTests: XCTestCase {
         var dependencies = GameManager.Dependencies.isolated
         var started: [(String, Difficulty)] = []
         var authenticated = 0
-        dependencies.recordStart = { started.append(($0, $1)) }
+        dependencies.recordStart = { started.append(($0.getPuzzleFingerprint(), $0.difficulty)) }
         dependencies.authenticate = { authenticated += 1 }
         let manager = GameManager(defaults: storage, dependencies: dependencies)
         XCTAssertEqual(authenticated, 1)
@@ -82,57 +82,189 @@ final class GameManagerTests: XCTestCase {
         }
     }
 
-    func testPickerTierMatchesGameHistoryAndRetryEvenWhenSolverTierDiffers() async throws {
+    func testNewGameMatchesPickerRatingEvenWhenSolverTierDiffers() async throws {
         let storage = defaults()
         let starter = try XCTUnwrap(StarterPuzzles.next(for: .hard, rating: 2.6, defaults: storage))
         XCTAssertEqual(starter.getRatedDifficulty(), .hard)
         var dependencies = GameManager.Dependencies.isolated
-        var requested: [Float] = []
+        var requested: [PuzzleCache.Request] = []
+        let another = try XCTUnwrap(StarterPuzzles.next(for: .hard, rating: 2.6, defaults: storage))
         var recorded: [Difficulty] = []
-        dependencies.generateSE = { requested.append($0); return starter }
-        dependencies.recordStart = { _, difficulty in recorded.append(difficulty) }
+        dependencies.nextPuzzle = { request, previous in
+            requested.append(request)
+            if let previous {
+                XCTAssertEqual(previous, starter.getPuzzleString())
+                return another
+            }
+            return starter
+        }
+        dependencies.recordStart = { recorded.append($0.difficulty) }
         let manager = GameManager(defaults: storage, dependencies: dependencies)
         await manager.newGameWithSE(targetSE: 2.6).value
         let game = try XCTUnwrap(manager.currentGame)
         XCTAssertEqual(game.seRating, 2.6)
         XCTAssertEqual(game.difficulty, .medium)
         await manager.newGame(matching: game).value
-        XCTAssertEqual(requested, [2.6, 2.6])
+        XCTAssertEqual(requested, [.rating(2.6), .rating(2.6)])
+        XCTAssertNotEqual(manager.currentGame?.getPuzzleFingerprint(), game.getPuzzleFingerprint())
         XCTAssertEqual(recorded, [.medium, .medium])
         let restored = GameManager(defaults: storage, dependencies: dependencies)
         XCTAssertEqual(restored.preferredNewGameRating, 2.6)
         XCTAssertEqual(restored.currentGame?.difficulty, .medium)
     }
 
-    func testRetryOfOlderScoreUsesItsNamedDifficulty() async throws {
+    func testNewGameForOlderScoreUsesItsNamedDifficulty() async throws {
         let legacy = try XCTUnwrap(gameFromPregenerated(puzzleString: ViewTestFixture.puzzle,
                                   solutionString: ViewTestFixture.solution, difficulty: "Expert", seRating: 4.2))
         let previous = GameViewModel(cachedGame: legacy, difficulty: .expert)
-        var tiers: [Difficulty] = []
+        var requests: [PuzzleCache.Request] = []
         var dependencies = GameManager.Dependencies.isolated
-        dependencies.generate = { tiers.append($0); return ServiceFixtures.game() }
-        dependencies.generateSE = { _ in XCTFail("Expected a tier-based retry"); return ServiceFixtures.game() }
+        dependencies.nextPuzzle = { request, excluded in
+            requests.append(request)
+            XCTAssertEqual(excluded, previous.getPuzzleFingerprint())
+            return StarterPuzzles.next(for: .expert)
+        }
         let manager = GameManager(defaults: defaults(), dependencies: dependencies)
         await manager.newGame(matching: previous).value
-        XCTAssertEqual(tiers, [.expert])
+        XCTAssertEqual(requests, [.tier(.expert)])
         XCTAssertEqual(manager.currentGame?.difficulty, .expert)
         XCTAssertEqual(manager.gameState, .playing)
+        let offline = await GameManager.Dependencies.isolated.nextPuzzle(.tier(.expert), previous.getPuzzleFingerprint())
+        XCTAssertNotNil(offline)
+        XCTAssertNotEqual(offline?.getPuzzleString(), previous.getPuzzleFingerprint())
+    }
+
+    func testRetryStartsCleanFromTheLostBoardAndWarmsTheNextPuzzle() throws {
+        let storage = defaults()
+        let history = GameHistoryManager(defaults: storage)
+        let clock = GameplayTests.Clock()
+        var warmups: [PuzzleCache.Request] = []
+        var dependencies = GameManager.Dependencies.isolated
+        dependencies.nextPuzzle = { _, _ in XCTFail("Retry consumed a new puzzle"); return nil }
+        dependencies.prefetch = { warmups.append($0) }
+        dependencies.recordStart = { history.recordStart(of: $0) }
+        dependencies.recordResult = { history.recordResult(puzzleHash: $0, won: $1, time: $2) }
+        let manager = GameManager(defaults: storage, dependencies: dependencies, historyManager: history, now: { clock.date })
+        manager.settings.mistakeLimit = 1
+        manager.settings.autoFillCandidates = false
+        manager.loadSharedPuzzle(ServiceFixtures.puzzle)
+        let lost = try XCTUnwrap(manager.currentGame)
+        let originalCells = lost.cells
+        lost.selectCell(row: 0, col: 2)
+        lost.enterNumber(4)
+        lost.selectCell(row: 0, col: 3)
+        lost.inputMode = .candidate
+        lost.enterNumber(6)
+        lost.inputMode = .normal
+        lost.getHint()
+        clock.advance(42)
+        lost.selectCell(row: 0, col: 5)
+        lost.enterNumber(1)
+        manager.endGame(won: false)
+        XCTAssertEqual(manager.gameState, .lost)
+
+        manager.retryCurrentGame()
+        manager.retryCurrentGame()
+        let retry = try XCTUnwrap(manager.currentGame)
+        XCTAssertFalse(retry === lost)
+        XCTAssertEqual(manager.gameState, .playing)
+        XCTAssertEqual(retry.cells, originalCells)
+        XCTAssertEqual(retry.difficulty, lost.difficulty)
+        XCTAssertEqual(retry.seRating, lost.seRating)
+        XCTAssertEqual(retry.replayData.solution, ServiceFixtures.solution)
+        XCTAssertEqual(retry.elapsedTime, 0)
+        XCTAssertEqual(retry.mistakes, 0)
+        XCTAssertEqual(retry.hintsUsed, 0)
+        XCTAssertNil(retry.selectedCell)
+        XCTAssertFalse(retry.canUndo)
+        XCTAssertFalse(retry.canRedo)
+        XCTAssertEqual(warmups, [.init(difficulty: lost.difficulty, seRating: lost.seRating)])
+        let record = try XCTUnwrap(GameHistoryManager(defaults: storage).getPuzzle(hash: lost.puzzleHash))
+        XCTAssertEqual(record.playCount, 2)
+        XCTAssertEqual(record.losses, 1)
+        XCTAssertEqual(record.replayData?.solution, ServiceFixtures.solution)
+        XCTAssertEqual(GameManager(defaults: storage, dependencies: dependencies).currentGame?.cells, originalCells)
+    }
+
+    func testLibraryReplayUpgradesLegacyRecordsAndUsesSavedAnswersAndRating() async throws {
+        let storage = defaults()
+        let history = GameHistoryManager(defaults: storage)
+        let givens = ServiceFixtures.puzzle.replacingOccurrences(of: "0", with: ".")
+        let old = history.recordPuzzleStart(puzzleString: givens, difficulty: .expert)
+        XCTAssertNil(GameHistoryManager(defaults: storage).getPuzzle(hash: old.id)?.replayData)
+        var dependencies = GameManager.Dependencies.isolated
+        dependencies.recordStart = { history.recordStart(of: $0) }
+        dependencies.nextPuzzle = { _, _ in XCTFail("Library replay requested a new game"); return nil }
+        let manager = GameManager(defaults: storage, dependencies: dependencies, historyManager: history)
+        await manager.replay(old).value
+        let upgraded = try XCTUnwrap(GameHistoryManager(defaults: storage).getPuzzle(hash: old.id))
+        XCTAssertEqual(upgraded.replayData?.solution, ServiceFixtures.solution)
+        XCTAssertEqual(upgraded.replayData?.seRating, manager.currentGame?.seRating)
+        XCTAssertEqual(upgraded.playCount, 2)
+        XCTAssertEqual(manager.currentGame?.difficulty, .expert)
+
+        // Use a historical score distinct from this solver's rating to prove
+        // that the ready board is restored without running the analyzer again.
+        var cached = upgraded
+        cached.replayData = PuzzleReplayData(solution: ServiceFixtures.solution, seRating: 4.2)
+        manager.settings.autoFillCandidates = true
+        await manager.replay(cached).value
+        let game = try XCTUnwrap(manager.currentGame)
+        XCTAssertEqual(game.seRating, 4.2)
+        XCTAssertEqual(game.getPuzzleFingerprint(), givens)
+        XCTAssertFalse(game.cells[0][2].candidates.isEmpty)
+        XCTAssertFalse(game.canUndo)
+        XCTAssertEqual(history.stats.totalPuzzles, 1)
+        XCTAssertEqual(history.stats.totalPlays, 3)
+
+        let cancelled = manager.replay(old)
+        manager.quitGame()
+        await cancelled.value
+        XCTAssertNil(manager.currentGame)
+        XCTAssertEqual(history.stats.totalPlays, 3)
     }
 
     func testCustomRatingMissPreservesPreviousGameAndHistory() async throws {
         var dependencies = GameManager.Dependencies.isolated
         let easierPuzzle = try XCTUnwrap(StarterPuzzles.boards["Extreme"]?.first { $0.rating == 7.5 })
-        dependencies.generateSE = { _ in gameFromString(puzzle: easierPuzzle.puzzle)! }
+        let nextPuzzle = dependencies.nextPuzzle
+        dependencies.nextPuzzle = { request, excluded in
+            if case .rating = request { return gameFromString(puzzle: easierPuzzle.puzzle) }
+            return await nextPuzzle(request, excluded)
+        }
         var starts = 0
-        dependencies.recordStart = { _, _ in starts += 1 }
+        dependencies.recordStart = { _ in starts += 1 }
         let manager = GameManager(defaults: defaults(), dependencies: dependencies)
         await manager.newGame(difficulty: .easy).value
         let previous = manager.currentGame
         await manager.newGameWithSE(targetSE: 11).value
         XCTAssertEqual(manager.gameState, .menu)
-        XCTAssertTrue(manager.showRatingUnavailable)
+        XCTAssertEqual(manager.startError, .rating)
         XCTAssertTrue(manager.currentGame === previous)
         XCTAssertEqual(starts, 1)
+    }
+
+    func testUnavailableReplacementKeepsRetryAvailableAndRepairsIncompleteSavedAnswers() async throws {
+        let broken = try XCTUnwrap(gameFromPregenerated(puzzleString: ServiceFixtures.puzzle,
+            solutionString: String(repeating: "0", count: 81), difficulty: "Expert", seRating: 4.2))
+        var dependencies = GameManager.Dependencies.isolated
+        dependencies.nextPuzzle = { _, _ in nil }
+        let manager = GameManager(defaults: defaults(), dependencies: dependencies)
+        let lost = GameViewModel(cachedGame: broken, difficulty: .expert)
+        manager.currentGame = lost
+        manager.gameState = .lost
+        await manager.newGame(matching: lost).value
+        XCTAssertEqual(manager.startError?.id, .newPuzzle)
+        XCTAssertEqual(manager.gameState, .lost)
+        XCTAssertTrue(manager.currentGame === lost)
+
+        let repaired = expectation(description: "Recovered the solution from the givens")
+        let state = manager.$gameState.filter { $0 == .playing }.first().sink { _ in repaired.fulfill() }
+        manager.retryCurrentGame()
+        await fulfillment(of: [repaired], timeout: 3)
+        state.cancel()
+        XCTAssertEqual(manager.currentGame?.getPuzzleFingerprint(), lost.getPuzzleFingerprint())
+        XCTAssertEqual(manager.currentGame?.replayData.solution, ServiceFixtures.solution)
     }
 
     func testQuitCancelsPendingGenerationWithoutResurrectingGame() async {
@@ -272,7 +404,8 @@ final class GameManagerTests: XCTestCase {
         XCTAssertFalse(restored.statistics.easterEggUnlocked)
     }
     func testConnectedServicesRecordACompletedGameWithoutExternalEffects() async throws {
-        let generated = await GameManager.Dependencies.live.generateSE(1.5)
+        let next = await GameManager.Dependencies.live.nextPuzzle(.rating(1.5), nil)
+        let generated = try XCTUnwrap(next)
         XCTAssertEqual(generated.getAllCells().count, 81)
         XCTAssertFalse(generated.isComplete())
         let cache = PuzzleCache(fetch: { _ in ServiceFixtures.game() }, generate: { _ in ServiceFixtures.game() })
@@ -318,6 +451,8 @@ final class GameManagerTests: XCTestCase {
         manager.endGame(won: true)
         XCTAssertEqual(history.stats.solvedPuzzles, 1)
         XCTAssertEqual(history.getPuzzle(hash: game.puzzleHash)?.playCount, 1)
+        await manager.replay(try XCTUnwrap(history.getPuzzle(hash: game.puzzleHash))).value
+        XCTAssertEqual(history.getPuzzle(hash: game.puzzleHash)?.playCount, 2)
         await manager.newGameWithSE(targetSE: 1.5).value
         for _ in 0..<40 {
             _ = await posthog.flushNow()
@@ -392,7 +527,7 @@ final class GameManagerTests: XCTestCase {
         func manager(storage: UserDefaults) -> GameManager {
             let history = GameHistoryManager(defaults: storage)
             var dependencies = GameManager.Dependencies.isolated
-            dependencies.recordStart = { _ = history.recordPuzzleStart(puzzleString: $0, difficulty: $1) }
+            dependencies.recordStart = { history.recordStart(of: $0) }
             dependencies.recordResult = { history.recordResult(puzzleHash: $0, won: $1, time: $2) }
             return GameManager(defaults: storage, dependencies: dependencies, historyManager: history)
         }

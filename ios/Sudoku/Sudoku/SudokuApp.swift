@@ -65,7 +65,7 @@ struct AppLaunchConfiguration {
         if resetState { defaults.removePersistentDomain(forName: suite) }
         let history = GameHistoryManager(defaults: defaults)
         var dependencies = GameManager.Dependencies.isolated
-        dependencies.recordStart = { _ = history.recordPuzzleStart(puzzleString: $0, difficulty: $1) }
+        dependencies.recordStart = { history.recordStart(of: $0) }
         dependencies.recordResult = { history.recordResult(puzzleHash: $0, won: $1, time: $2) }
         let manager = GameManager(defaults: defaults, dependencies: dependencies, historyManager: history)
         manager.settings.cameraImportEnabled = true

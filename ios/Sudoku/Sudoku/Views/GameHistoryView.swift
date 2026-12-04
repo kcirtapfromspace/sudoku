@@ -67,7 +67,8 @@ struct GameHistoryView: View {
                     } else {
                         ForEach(puzzles) { puzzle in
                             PuzzleRowView(puzzle: puzzle) {
-                                replayPuzzle(puzzle)
+                                gameManager.replay(puzzle)
+                                dismiss()
                             }
                         }
                     }
@@ -92,16 +93,6 @@ struct GameHistoryView: View {
             return historyManager.puzzles(for: difficulty)
         }
         return historyManager.recentPuzzles
-    }
-
-    private func replayPuzzle(_ puzzle: PuzzleRecord) {
-        // Load the puzzle from its string
-        if let game = gameFromString(puzzle: puzzle.puzzleString) {
-            let viewModel = GameViewModel(cachedGame: game, difficulty: puzzle.difficulty)
-            gameManager.currentGame = viewModel
-            gameManager.gameState = .playing
-            dismiss()
-        }
     }
 }
 
@@ -159,6 +150,7 @@ struct PuzzleRowView: View {
                     .foregroundStyle(Color.accentColor)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Replay puzzle")
         }
         .padding(.vertical, 4)
     }

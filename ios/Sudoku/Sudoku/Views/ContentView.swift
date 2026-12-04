@@ -48,6 +48,9 @@ struct ContentView: View {
                             gameManager.quitGame()
                         },
                         onRetry: {
+                            gameManager.retryCurrentGame()
+                        },
+                        onNewGame: {
                             gameManager.newGame(matching: game)
                         }
                     )
@@ -56,10 +59,9 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(colorScheme)
-        .alert("Rating unavailable", isPresented: $gameManager.showRatingUnavailable) {
-            Button("OK") {}
-        } message: {
-            Text("Couldn't start a puzzle with the selected SE rating. Please choose a rating again.")
+        .alert(item: $gameManager.startError) { error in
+            let message = error == .rating ? Text("Choose another rating and try again.") : nil
+            return Alert(title: Text(error.rawValue), message: message, dismissButton: .default(Text("OK")))
         }
     }
 
@@ -263,7 +265,7 @@ struct LoadingView: View {
             ProgressView()
                 .scaleEffect(1.5)
 
-            Text("Generating puzzle...")
+            Text("Opening puzzle…")
                 .font(.headline)
                 .foregroundStyle(.secondary)
         }
@@ -397,13 +399,18 @@ struct LoseOverlay: View {
 
             VStack(spacing: 12) {
                 Button {
-                    gameManager.newGame(matching: game)
+                    gameManager.retryCurrentGame()
                 } label: {
                     Label("Try Again", systemImage: "arrow.counterclockwise")
                         .frame(width: 200)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+
+                Button("New Game") {
+                    gameManager.newGame(matching: game)
+                }
+                .buttonStyle(.bordered)
 
                 Button {
                     gameManager.returnToMenu()
