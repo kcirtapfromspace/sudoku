@@ -58,6 +58,7 @@
 		B89172F837E42E6D7D360BBD /* CellAccessibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7640EAE8BC46ED36D9353016 /* CellAccessibility.swift */; };
 		B99C366A95303857F1451367 /* GameViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 736AF9623BB91E6B9ED3CBD2 /* GameViewModel.swift */; };
 		BFBA457CB2C08F4C26C322D9 /* HistoryServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4689931FD8F194CE39063F2A /* HistoryServiceTests.swift */; };
+		CA5A08F703AD59475556F1CD /* FoundPuzzleIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A51F2E67B2C80BA6B6DD363 /* FoundPuzzleIndex.swift */; };
 		D1C78AEF31CCA7873D9F5D07 /* TelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFD3050349B68125AEFB99C5 /* TelemetryService.swift */; };
 		DBF592340DA844884BB2406F /* ServiceTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7499CCA21AD1C8C4BAF81C7E /* ServiceTestSupport.swift */; };
 		E1B2C7AA74891AA6F778E953 /* CameraControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9597B4336B8519D637205973 /* CameraControllerTests.swift */; };
@@ -114,6 +115,7 @@
 		536F2C65BA3340A76798AE9B /* PuzzleLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PuzzleLink.swift; sourceTree = "<group>"; };
 		556003B084CE300A72D65DBD /* CellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellView.swift; sourceTree = "<group>"; };
 		5845121794317A59FF4BEA24 /* NumberPadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NumberPadView.swift; sourceTree = "<group>"; };
+		5A51F2E67B2C80BA6B6DD363 /* FoundPuzzleIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundPuzzleIndex.swift; sourceTree = "<group>"; };
 		5F81857F69ADEC8F76D93DF3 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		60A1440F516DF4C90A8D92B5 /* PuzzleOCRService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PuzzleOCRService.swift; sourceTree = "<group>"; };
 		6250D7B32A775F934DF31B82 /* GameHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameHistoryView.swift; sourceTree = "<group>"; };
@@ -259,6 +261,7 @@
 		BD9A6CAE7E477F24E59F5B1F /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				5A51F2E67B2C80BA6B6DD363 /* FoundPuzzleIndex.swift */,
 				D7B70116407782179275FE99 /* GameCenterManager.swift */,
 				4E48F51C8F39E07F64BDBCBE /* GameHistoryManager.swift */,
 				B778D4F8E525013FE40E3C47 /* GameManager.swift */,
@@ -495,6 +498,7 @@
 				A626DCB6ED68AED72A8CC9A3 /* CellView.swift in Sources */,
 				4A55DC4712D6EFF887C323B2 /* ConfirmationGridView.swift in Sources */,
 				2016B849A2DCBB7187F84DB8 /* ContentView.swift in Sources */,
+				CA5A08F703AD59475556F1CD /* FoundPuzzleIndex.swift in Sources */,
 				1CEA4AD0F539A8F46F815EAC /* GameCenterManager.swift in Sources */,
 				EE711ADDBB80B24E8C434E8F /* GameHistory.swift in Sources */,
 				4CECE306A043227CB3C8D756 /* GameHistoryManager.swift in Sources */,

@@ -7,10 +7,10 @@ import ViewInspector
 final class ImportAndHistoryViewTests: XCTestCase {
     func testHistoryEmptyFilteredAndReplayStates() async throws {
         let history = GameHistoryManager(defaults: UserDefaults(suiteName: "HistoryView.\(UUID().uuidString)")!)
-        let manager = ViewTestFixture.manager()
+        let manager = GameManager(defaults: ServiceFixtures.defaults(), dependencies: .isolated, historyManager: history)
         let empty = GameHistoryView(historyManager: history).environmentObject(manager)
         XCTAssertNoThrow(try empty.inspect().find(text: "No puzzles yet"))
-        let record = history.recordPuzzleStart(puzzleString: ViewTestFixture.puzzle, difficulty: .medium)
+        let record = history.recordPuzzleStart(puzzleString: ViewTestFixture.puzzle, difficulty: .medium, replayData: PuzzleReplayData(engine: ServiceFixtures.game()))
         history.recordResult(puzzleHash: record.puzzleHash, won: true, time: 125)
         let matching = GameHistoryView(historyManager: history, selectedDifficulty: .medium).environmentObject(manager)
         let rows = try matching.inspect().findAll(PuzzleRowView.self)

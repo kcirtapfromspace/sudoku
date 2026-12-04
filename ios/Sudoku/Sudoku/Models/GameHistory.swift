@@ -1,14 +1,32 @@
 import Foundation
-import CryptoKit
 
 /// The engine has already solved and rated each board that reaches the library.
 struct PuzzleReplayData: Codable {
     let solution: String
     let seRating: Float
 
+    init(solution: String, seRating: Float) {
+        self.solution = solution
+        self.seRating = seRating
+    }
+
+    init(engine: SudokuGame) {
+        solution = (0..<81).map { String(engine.getSolutionValue(row: UInt8($0 / 9), col: UInt8($0 % 9))) }.joined()
+        seRating = engine.getSeRating()
+    }
+
     func makeGame(puzzle: String, difficulty: Difficulty) -> SudokuGame? {
-        guard solution.utf8.count == 81, solution.utf8.allSatisfy({ (49...57).contains($0) }),
-              zip(puzzle, solution).allSatisfy({ $0 == "." || $0 == "0" || $0 == $1 }) else { return nil }
+        guard puzzle.utf8.count == 81, solution.utf8.count == 81, seRating.isFinite, seRating > 0 else { return nil }
+        var rows = Array(repeating: 0, count: 9), columns = rows, boxes = rows
+        for (i, pair) in zip(puzzle.utf8, solution.utf8).enumerated() {
+            let (given, digit) = pair
+            guard (49...57).contains(digit), given == 46 || given == 48 || given == digit else { return nil }
+            let bit = 1 << (digit - 49), row = i / 9, col = i % 9, box = row / 3 * 3 + col / 3
+            guard (rows[row] | columns[col] | boxes[box]) & bit == 0 else { return nil }
+            rows[row] |= bit
+            columns[col] |= bit
+            boxes[box] |= bit
+        }
         return gameFromPregenerated(puzzleString: puzzle, solutionString: solution,
                                     difficulty: difficulty.rawValue, seRating: seRating)
     }
@@ -20,10 +38,10 @@ struct PuzzleRecord: Codable, Identifiable {
     var id: String { puzzleHash }
 
     /// SHA-256 hash of the puzzle string (unique identifier)
-    let puzzleHash: String
+    var puzzleHash: String
 
     /// 81-character puzzle string (givens as digits, empty as ".")
-    let puzzleString: String
+    var puzzleString: String?
 
     /// Difficulty level of the puzzle
     let difficulty: Difficulty
@@ -32,7 +50,7 @@ struct PuzzleRecord: Codable, Identifiable {
     var replayData: PuzzleReplayData?
 
     /// When this puzzle was first played
-    let firstPlayedAt: Date
+    var firstPlayedAt: Date
 
     /// When this puzzle was last played
     var lastPlayedAt: Date
@@ -67,9 +85,7 @@ struct PuzzleRecord: Codable, Identifiable {
 
     /// Generate SHA-256 hash from puzzle string
     static func generateHash(from puzzleString: String) -> String {
-        let data = Data(puzzleString.utf8)
-        let hash = SHA256.hash(data: data)
-        return hash.compactMap { String(format: "%02x", $0) }.joined()
+        canonicalPuzzleHash(puzzleString: puzzleString.replacingOccurrences(of: "0", with: "."))
     }
 
     /// Record a game result

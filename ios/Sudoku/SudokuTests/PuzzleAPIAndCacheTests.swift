@@ -2,50 +2,10 @@ import XCTest
 @testable import Sudoku
 
 final class PuzzleAPIAndCacheTests: XCTestCase {
-    private let hard = "002601000407080000008090050780009005500030001200800093040020700000010904000306500"
-
-    func testPublicCatalogChecksBoardAndComputesSolutionAndRating() async throws {
-        let board = hard
-        let session = ServiceURLProtocol.session { request in
-            XCTAssertNil(request.value(forHTTPHeaderField: "X-Api-Key"))
-            XCTAssertEqual(request.url?.path, "/api/v1/puzzles/random")
-            XCTAssertEqual(URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems,
-                           [URLQueryItem(name: "difficulty", value: "Hard")])
-            return try ServiceFixtures.response(request, body: ["puzzle_string": board, "difficulty": "Hard", "se_rating": 0])
-        }
-        let api = PuzzleAPIService(session: session, defaults: ServiceFixtures.defaults())
-        let result = await api.fetchPuzzle(difficulty: .hard)
-        let game = try XCTUnwrap(result)
-        XCTAssertEqual(game.getRatedDifficulty(), .hard)
-        XCTAssertEqual(game.getSeRating(), 2.6, accuracy: 0.001)
-        XCTAssertGreaterThan(game.getSolutionValue(row: 0, col: 0), 0)
-    }
-
-    func testInvalidCatalogResponseFallsBack() async {
-        let handlers: [(URLRequest) throws -> (Data, URLResponse)] = [
-            { try ServiceFixtures.response($0, status: 404) },
-            { try ServiceFixtures.response($0, body: ["difficulty": "Expert", "puzzle_string": self.hard]) },
-            { try ServiceFixtures.response($0, body: ["difficulty": "Hard", "puzzle_string": ServiceFixtures.puzzle]) },
-            { try ServiceFixtures.response($0, body: ["difficulty": "Hard", "puzzle_string": String(repeating: "0", count: 81)]) },
-            { try ServiceFixtures.response($0, body: ["difficulty": "Hard", "puzzle_string": "bad"]) },
-            { _ in throw URLError(.notConnectedToInternet) }
-        ]
-        for handler in handlers {
-            let api = PuzzleAPIService(session: ServiceURLProtocol.session(handler), defaults: ServiceFixtures.defaults())
-            let game = await api.fetchPuzzle(difficulty: .hard)
-            XCTAssertNil(game)
-        }
-        let defaults = ServiceFixtures.defaults()
-        defaults.set("file:///tmp", forKey: "api_base_url")
-        let api = PuzzleAPIService(session: ServiceURLProtocol.session { _ in XCTFail(); throw URLError(.badURL) }, defaults: defaults)
-        let result = await api.fetchPuzzle(difficulty: .hard)
-        XCTAssertNil(result)
-    }
-
     func testBundledReserveIsUniqueRatedAndRotatesAcrossColdStarts() throws {
         let defaults = ServiceFixtures.defaults()
         var all = Set<String>()
-        for difficulty in PuzzleAPIService.eligibleDifficulties {
+        for difficulty in [Difficulty.hard, .expert, .master, .extreme] {
             let choices = try XCTUnwrap(StarterPuzzles.boards[difficulty.rawValue])
             XCTAssertGreaterThanOrEqual(choices.count, 8)
             if difficulty == .extreme {
@@ -71,80 +31,117 @@ final class PuzzleAPIAndCacheTests: XCTestCase {
         XCTAssertNil(StarterPuzzles.next(for: .easy, defaults: defaults))
     }
 
-    func testColdExactStartsRotateMatchingBoardsDuringPendingGeneration() async {
-        let gate = AsyncStream<Void>.makeStream()
-        let cache = PuzzleCache(fetch: { _ in XCTFail("Unexpected tier fetch"); return nil },
-                                generateSE: { _ in
-                                    for await _ in gate.stream {}
-                                    return ServiceFixtures.game()
-                                })
-        let first = await cache.getPuzzle(targetSE: 11)
-        let second = await cache.getPuzzle(targetSE: 11)
-        let otherRating = await cache.getPuzzle(targetSE: 9.3)
-        gate.continuation.finish()
-        XCTAssertEqual(first.getSeRating(), 11)
-        XCTAssertEqual(second.getSeRating(), 11)
-        XCTAssertNotEqual(first.getPuzzleString(), second.getPuzzleString())
-        XCTAssertEqual(otherRating.getSeRating(), 9.3)
+    func testSelectionPagesPastSeenBoardsAndRestoresByHash() async throws {
+        let boards = StarterPuzzles.matching(.tier(.hard))
+        let seen = boards[0], next = boards[1]
+        let page1 = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Array(repeating: seen, count: 32)))
+        let page2 = try JSONSerialization.jsonObject(with: JSONEncoder().encode([next]))
+        let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(next))
+        let session = ServiceURLProtocol.session { request in
+            if request.url?.lastPathComponent == next.hash { return try ServiceFixtures.response(request, body: payload) }
+            XCTAssertEqual(request.url?.path, "/api/v1/catalog/unsolved")
+            let items = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!.queryItems!
+            XCTAssertTrue(items.contains(URLQueryItem(name: "difficulty", value: "Hard")))
+            return try ServiceFixtures.response(request, body: items.contains(URLQueryItem(name: "after", value: seen.hash)) ? page2 : page1)
+        }
+        let api = PuzzleAPIService(session: session, defaults: ServiceFixtures.defaults())
+        guard case .found(let selected) = await api.next(.tier(.hard), excluding: [seen.hash]) else { return XCTFail() }
+        XCTAssertEqual(selected, next)
+        let restored = await api.lookup(next.hash)
+        XCTAssertEqual(restored, next)
     }
 
-    func testColdStartDoesNotWaitForCatalogAndConsumesReadyGameNext() async {
-        let gate = AsyncStream<Void>.makeStream()
-        let catalog = ServiceFixtures.game()
-        let cache = PuzzleCache(fetch: { _ in
-            for await _ in gate.stream { break }
-            return catalog
-        }, generate: { _ in XCTFail("Unexpected generation"); return ServiceFixtures.game() },
-        starter: { _ in ServiceFixtures.game() })
-        let cold = await cache.getPuzzle(difficulty: .hard)
-        XCTAssertFalse(cold === catalog)
-        gate.continuation.finish()
-        await cache.ensureCached(.tier(.hard))
-        let next = await cache.getPuzzle(difficulty: .hard)
-        XCTAssertTrue(next === catalog)
+    func testCatalogPrecedesGenerationAndDedupIncludesAbandonedGames() async throws {
+        let boards = StarterPuzzles.matching(.tier(.expert))
+        let seen = Set(boards.prefix(2).map(\.hash))
+        let cache = PuzzleCache(index: FoundPuzzleIndex(defaults: ServiceFixtures.defaults()), fetch: { _, history in
+            XCTAssertTrue(seen.isSubset(of: history))
+            return .found(boards.first { !history.contains($0.hash) }!)
+        }, register: { _ in XCTFail(); return nil }, generate: { _ in XCTFail(); return ServiceFixtures.game() })
+        async let a = cache.getPuzzle(.tier(.expert), excluding: seen)
+        async let b = cache.getPuzzle(.tier(.expert), excluding: seen)
+        let (first, second) = await (a, b)
+        let keys = Set([first, second].compactMap { $0.map { PuzzleRecord.generateHash(from: $0.getPuzzleString()) } })
+        XCTAssertEqual(keys.count, 2)
+        XCTAssertTrue(keys.isDisjoint(with: seen))
     }
 
-    func testNewGameSkipsAnIdenticalReserveAndUsesTheBackgroundReplacement() async throws {
-        let previous = ServiceFixtures.game()
-        let replacement = try XCTUnwrap(StarterPuzzles.next(for: .hard))
-        let cache = PuzzleCache(fetch: { _ in replacement }, starter: { _ in previous })
-        let next = await cache.getPuzzle(.tier(.hard), excluding: previous.getPuzzleString())
-        XCTAssertTrue(next === replacement)
-        let duplicates = PuzzleCache(fetch: { _ in previous }, starter: { _ in previous })
-        let unavailable = await duplicates.getPuzzle(.tier(.hard), excluding: previous.getPuzzleString())
-        XCTAssertNil(unavailable)
+    func testOfflineReserveAndGeneratedDuplicatesRespectHistoryAndGlobalWins() async throws {
+        let boards = StarterPuzzles.matching(.tier(.hard))
+        let store = FoundPuzzleIndex(defaults: ServiceFixtures.defaults())
+        store.remember(boards[0], solved: true)
+        let cache = PuzzleCache(index: store, fetch: { _, _ in .exhausted }, register: { board in
+            .init(created: false, solved: board.hash == boards[1].hash)
+        }, generate: { _ in boards[2].makeGame()! }, reserves: { _ in Array(boards.prefix(2)) })
+        let next = await cache.getPuzzle(.tier(.hard), excluding: [])
+        XCTAssertEqual(next?.getPuzzleString(), boards[2].givens)
+        let exhausted = await cache.getPuzzle(.tier(.hard), excluding: [boards[2].hash])
+        XCTAssertNil(exhausted)
+        let offline = PuzzleCache(index: store, fetch: { _, _ in .offline }, register: { _ in XCTFail(); return nil },
+                                  generate: { _ in boards[2].makeGame()! }, reserves: { _ in [] })
+        let local = await offline.getPuzzle(.tier(.hard), excluding: [])
+        XCTAssertEqual(local?.getPuzzleString(), boards[2].givens)
     }
 
-    func testConcurrentWarmupsAndStartsConsumeDistinctGames() async {
-        actor Counter {
-            var count = 0
-            func generate() async -> SudokuGame {
-                count += 1
-                await Task.yield()
-                return ServiceFixtures.game()
+    func testWarmBoardIsRecheckedWhenAnotherPlayerWins() async {
+        actor Catalog {
+            var firstAlreadyWon = false
+            func win() { firstAlreadyWon = true }
+            func next(_ boards: [FoundPuzzle], excluding: Set<String>) -> PuzzleAPIService.Selection {
+                let pool = firstAlreadyWon ? Array(boards.dropFirst()) : boards
+                return pool.first { !excluding.contains($0.hash) }.map(PuzzleAPIService.Selection.found) ?? .exhausted
             }
         }
-        let counter = Counter()
-        let cache = PuzzleCache(fetch: { _ in nil }, generate: { _ in await counter.generate() }, starter: { _ in nil })
-        await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<8 { group.addTask { await cache.ensureCached(.tier(.medium)) } }
-        }
-        let count = await counter.count
-        XCTAssertEqual(count, 1)
-        async let first = cache.getPuzzle(difficulty: .medium)
-        async let second = cache.getPuzzle(difficulty: .medium)
-        let games = await (first, second)
-        XCTAssertFalse(games.0 === games.1)
+        let catalog = Catalog()
+        let boards = StarterPuzzles.matching(.tier(.expert))
+        let cache = PuzzleCache(index: FoundPuzzleIndex(defaults: ServiceFixtures.defaults()),
+                                fetch: { _, seen in await catalog.next(boards, excluding: seen) })
+        await cache.prefetch(.tier(.expert), excluding: []).value
+        await catalog.win()
+        let game = await cache.getPuzzle(.tier(.expert), excluding: [])
+        XCTAssertEqual(game?.getPuzzleString(), boards[1].givens)
     }
 
-    func testOfflineRefillAndMissingBundleStillProducePlayableGames() async {
-        let replacement = StarterPuzzles.next(for: .hard, defaults: ServiceFixtures.defaults())!
-        let cache = PuzzleCache(fetch: { _ in nil }, generate: { _ in ServiceFixtures.game() }, starter: { _ in replacement })
-        await cache.prefetch(.tier(.hard)).value
-        let result = await cache.getPuzzle(difficulty: .hard)
-        XCTAssertTrue(result === replacement)
-        let offline = PuzzleCache(fetch: { _ in nil }, starter: { _ in nil })
-        let easy = await offline.getPuzzle(difficulty: .beginner)
-        XCTAssertTrue(easy.getAllCells().contains { $0.isGiven })
+    func testOfflineDiscoveryAndSubsequentWinSurviveRelaunchUntilAcknowledged() async {
+        let defaults = ServiceFixtures.defaults()
+        let index = FoundPuzzleIndex(defaults: defaults)
+        let board = FoundPuzzle(engine: ServiceFixtures.game(), difficulty: .medium)
+        index.remember(board)
+        let offline = PuzzleAPIService(session: ServiceURLProtocol.session { _ in throw URLError(.notConnectedToInternet) })
+        await offline.sync(index)
+        let reopened = FoundPuzzleIndex(defaults: defaults)
+        XCTAssertFalse(reopened.entry(board.hash)!.published)
+        let live = PuzzleAPIService(session: ServiceURLProtocol.session { request in
+            XCTAssertEqual(request.httpMethod, "PUT")
+            let won = request.url?.query == "won=true"
+            return try ServiceFixtures.response(request, body: ["created": false, "solved": won])
+        })
+        await live.sync(reopened)
+        XCTAssertTrue(reopened.entry(board.hash)!.published)
+        index.remember(board, solved: true)
+        // A response to a discovery that began before the win cannot acknowledge the win.
+        index.remember(board, published: true)
+        XCTAssertFalse(reopened.entry(board.hash)!.published)
+        await live.sync(reopened)
+        XCTAssertTrue(reopened.entry(board.hash)!.published)
+        XCTAssertTrue(reopened.entry(board.hash)!.solved)
+    }
+
+    func testSyncFillsLegacyLibraryEntriesForOfflineReplay() async throws {
+        let index = FoundPuzzleIndex(defaults: ServiceFixtures.defaults())
+        let board = FoundPuzzle(engine: ServiceFixtures.game(), difficulty: .medium)
+        index.remember(FoundPuzzle(givens: board.givens, difficulty: .medium, data: nil))
+        let payload = try JSONSerialization.jsonObject(with: JSONEncoder().encode(board))
+        let api = PuzzleAPIService(session: ServiceURLProtocol.session { request in
+            XCTAssertEqual(request.url?.lastPathComponent, board.hash)
+            if request.httpMethod == "PUT" {
+                return try ServiceFixtures.response(request, body: ["created": false, "solved": false])
+            }
+            return try ServiceFixtures.response(request, body: payload)
+        })
+        await api.sync(index)
+        let entry = try XCTUnwrap(index.entry(board.hash))
+        XCTAssertEqual(entry.board.makeGame()?.getPuzzleString(), board.givens)
+        XCTAssertTrue(entry.published)
     }
 }

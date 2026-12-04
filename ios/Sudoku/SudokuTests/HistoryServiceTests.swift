@@ -42,6 +42,30 @@ final class HistoryServiceTests: XCTestCase {
         XCTAssertEqual(restored.puzzles.count, 1)
         XCTAssertEqual(restored.recentPuzzles[0].lastPlayedAt, newer.lastPlayedAt)
     }
+    func testMigrationCombinesOldHashSpellingsAndKeepsOnlyKeysInHistory() throws {
+        let defaults = ServiceFixtures.defaults()
+        var zeros = PuzzleRecord(puzzleString: ServiceFixtures.puzzle, difficulty: .medium)
+        zeros.puzzleHash = "old-hash-of-zero-givens"
+        zeros.recordResult(won: true, time: 18)
+        var dots = PuzzleRecord(puzzleString: ServiceFixtures.puzzle.replacingOccurrences(of: "0", with: "."), difficulty: .medium)
+        dots.replayData = .init(solution: ServiceFixtures.solution, seRating: 2)
+        defaults.set(try JSONEncoder().encode([zeros, dots]), forKey: "sudoku_puzzle_library")
+        let history = GameHistoryManager(defaults: defaults)
+        let record = try XCTUnwrap(history.puzzles[dots.id])
+        XCTAssertEqual(record.playCount, 2)
+        XCTAssertEqual(record.bestTime, 18)
+        XCTAssertEqual(history.stats.solvedPuzzles, 1)
+        let entry = try XCTUnwrap(history.index.entry(dots.id))
+        XCTAssertTrue(entry.solved)
+        XCTAssertEqual(entry.board.solution, ServiceFixtures.solution)
+        let saved = try XCTUnwrap(defaults.data(forKey: "sudoku_puzzle_library"))
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: saved) as? [[String: Any]])
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertNil(rows.first?["puzzleString"])
+        XCTAssertNil(rows.first?["replayData"])
+        XCTAssertEqual(GameHistoryManager(defaults: defaults).stats.totalPlays, 2)
+    }
+
     func testFingerprintIncludesOnlyGivens() {
         var cells = (0..<9).map { row in (0..<9).map { CellModel.empty(row: row, col: $0) } }
         cells[0][0].value = 5; cells[0][0].isGiven = true

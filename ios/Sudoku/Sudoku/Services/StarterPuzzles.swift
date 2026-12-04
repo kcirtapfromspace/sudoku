@@ -15,6 +15,17 @@ enum StarterPuzzles {
         return tiers
     }()
 
+    static func matching(_ request: PuzzleCache.Request) -> [FoundPuzzle] {
+        boards.flatMap { name, boards -> [FoundPuzzle] in
+            guard let tier = Difficulty(rawValue: name) else { return [] }
+            return boards.compactMap { board in
+                let entry = FoundPuzzle(givens: board.puzzle, difficulty: tier,
+                    data: PuzzleReplayData(solution: board.solution, seRating: board.rating))
+                return entry.matches(request) ? entry : nil
+            }
+        }.shuffled()
+    }
+
     static func next(rating: Float, defaults: UserDefaults = .standard) -> SudokuGame? {
         for difficulty in Difficulty.allCases {
             if let game = next(for: difficulty, rating: rating, defaults: defaults) { return game }

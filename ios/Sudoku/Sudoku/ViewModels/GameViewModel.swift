@@ -704,12 +704,7 @@ class GameViewModel: ObservableObject {
 
     // MARK: - Puzzle Fingerprint
 
-    private(set) lazy var replayData: PuzzleReplayData = {
-        let solution = (0..<81).map { index in
-            String(game.getSolutionValue(row: UInt8(index / 9), col: UInt8(index % 9)))
-        }.joined()
-        return PuzzleReplayData(solution: solution, seRating: seRating)
-    }()
+    private(set) lazy var replayData = PuzzleReplayData(engine: game)
 
     /// Canonical givens used by telemetry and the puzzle library.
     func getPuzzleString() -> String {

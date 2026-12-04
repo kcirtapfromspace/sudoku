@@ -196,6 +196,8 @@ final class GameplayViewTests: XCTestCase {
 final class NavigationViewTests: XCTestCase {
     func testSharedPuzzleParsingRejectsInvalidDigitAndCodePayloads() {
         XCTAssertEqual(PuzzleLink.extract(from: " \n" + ViewTestFixture.puzzle + "\n"), ViewTestFixture.puzzle)
+        let key = PuzzleRecord.generateHash(from: ViewTestFixture.puzzle)
+        XCTAssertEqual(PuzzleLink.extract(from: "https://ukodus.now/play/?p=" + key), key)
         XCTAssertEqual(PuzzleLink.extract(from: "abcd1234"), "abcd1234")
         XCTAssertEqual(PuzzleLink.extract(from: "https://ukodus.now/play/?s=Abcd1234"), "Abcd1234")
         XCTAssertEqual(PuzzleLink.extract(from: "https://ukodus.now/play/?p=" + ViewTestFixture.puzzle), ViewTestFixture.puzzle)

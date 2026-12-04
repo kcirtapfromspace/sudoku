@@ -20,8 +20,10 @@ private enum DemoMode {
 class GameManager: ObservableObject {
     @MainActor
     struct Dependencies {
-        var nextPuzzle: (PuzzleCache.Request, String?) async -> SudokuGame?
+        var nextPuzzle: (PuzzleCache.Request, Set<String>) async -> SudokuGame?
         var prefetch: (PuzzleCache.Request) -> Void
+        var lookup: ((String) async -> FoundPuzzle?)?
+        var sync: () -> Void = {}
         var authenticate: () -> Void
         var recordStart: (GameViewModel) -> Void
         var recordResult: (String, Bool, TimeInterval?) -> Void
@@ -32,15 +34,17 @@ class GameManager: ObservableObject {
         }
 
         static var live: Dependencies {
-            connected(cache: .shared, gameCenter: .shared, history: .shared, telemetry: .shared, posthog: .shared)
+            connected(cache: PuzzleCache(index: GameHistoryManager.shared.index), gameCenter: .shared, history: .shared, telemetry: .shared, posthog: .shared)
         }
 
         static func connected(cache: PuzzleCache, gameCenter: GameCenterManager,
                               history: GameHistoryManager, telemetry: TelemetryService,
-                              posthog: PostHogService = .shared) -> Dependencies {
+                              posthog: PostHogService = .shared, api: PuzzleAPIService = .shared) -> Dependencies {
             Dependencies(
                 nextPuzzle: { await cache.getPuzzle($0, excluding: $1) },
-                prefetch: { cache.prefetch($0) },
+                prefetch: { cache.prefetch($0, excluding: Set(history.puzzles.keys)) },
+                lookup: { await api.lookup($0) },
+                sync: { Task { await api.sync(history.index) } },
                 authenticate: { gameCenter.authenticate() },
                 recordStart: { game in
                     let record = history.recordStart(of: game)
@@ -64,11 +68,12 @@ class GameManager: ObservableObject {
 
         /// Offline dependencies for previews, UI automation and unit tests.
         static var isolated: Dependencies {
-            let cache = PuzzleCache(fetch: { _ in nil })
+            let cache = PuzzleCache(index: FoundPuzzleIndex(defaults: UserDefaults(suiteName: UUID().uuidString)!),
+                                    fetch: { _, _ in .offline }, register: { _ in nil })
             let puzzle = "530070000600195000098000060800060003400803001700020006060000280000419005000080079"
             return Dependencies(
                 nextPuzzle: { request, previous in
-                    if case .tier = request, previous == nil { return gameFromString(puzzle: puzzle) }
+                    if case .tier = request, !previous.contains(PuzzleRecord.generateHash(from: puzzle)) { return gameFromString(puzzle: puzzle) }
                     return await cache.getPuzzle(request, excluding: previous)
                 },
                 prefetch: { _ in }, authenticate: {}, recordStart: { _ in },
@@ -112,9 +117,9 @@ class GameManager: ObservableObject {
          historyManager: GameHistoryManager? = nil, authenticateOnLaunch: Bool = true,
          now: @escaping () -> Date = Date.init) {
         self.defaults = defaults
-        let history = historyManager ?? .shared
+        let history = historyManager ?? GameHistoryManager(defaults: defaults)
         self.historyManager = history
-        self.dependencies = dependencies ?? .connected(cache: .shared, gameCenter: .shared, history: history, telemetry: .shared, posthog: .shared)
+        self.dependencies = dependencies ?? .connected(cache: PuzzleCache(index: history.index), gameCenter: .shared, history: history, telemetry: .shared, posthog: .shared)
         self.now = now
         self.preferredNewGameRating = (defaults.object(forKey: preferredRatingKey) as? NSNumber)?.floatValue ?? 3.0
         self.statistics = defaults.data(forKey: statisticsKey)
@@ -122,6 +127,7 @@ class GameManager: ObservableObject {
         self.settings = defaults.data(forKey: settingsKey)
             .flatMap { try? JSONDecoder().decode(GameSettings.self, from: $0) } ?? GameSettings()
         loadSavedGame()
+        self.dependencies.sync()
         if authenticateOnLaunch && !DemoMode.isEnabled { self.dependencies.authenticate() }
         #if DEBUG
         if dependencies == nil { startDemoIfNeeded() }
@@ -154,9 +160,12 @@ class GameManager: ObservableObject {
         currentGame?.pause()
         gameState = .loading
         let task = Task {
-            let puzzle = await dependencies.nextPuzzle(request, previous)
+            var excluded = Set(historyManager.puzzles.keys)
+            if let previous { excluded.insert(PuzzleRecord.generateHash(from: previous)) }
+            let puzzle = await dependencies.nextPuzzle(request, excluded)
             guard !Task.isCancelled else { return }
-            guard let puzzle else {
+            guard let puzzle, !historyManager.hasPlayed(puzzleString: puzzle.getPuzzleString()),
+                  !excluded.contains(PuzzleRecord.generateHash(from: puzzle.getPuzzleString())) else {
                 gameState = previousState == .lost ? .lost : .menu
                 startError = .newPuzzle
                 return
@@ -194,17 +203,23 @@ class GameManager: ObservableObject {
     func replay(_ record: PuzzleRecord) -> Task<Void, Never> {
         generationTask?.cancel()
         currentGame?.pause()
-        let savedAnswers = record.replayData ?? currentGame.flatMap {
-            $0.getPuzzleFingerprint() == record.puzzleString ? $0.replayData : nil
+        let key = record.puzzleHash
+        let local = historyManager.index.entry(key)?.board
+        let current = currentGame.flatMap { game in
+            game.puzzleHash == key ? FoundPuzzle(givens: game.getPuzzleFingerprint(), difficulty: game.difficulty, data: game.replayData) : nil
         }
         gameState = .loading
         let task = Task {
             guard !Task.isCancelled else { return }
-            let puzzle = await Task.detached(priority: .userInitiated) {
-                let data = savedAnswers ?? StarterPuzzles.replayData(for: record.puzzleString)
-                return data?.makeGame(puzzle: record.puzzleString, difficulty: record.difficulty)
-                    ?? gameFromString(puzzle: record.puzzleString)
-            }.value
+            let puzzle: SudokuGame?
+            if let cached = local?.makeGame() ?? current?.makeGame() {
+                puzzle = cached
+            } else if let board = await dependencies.lookup?(key), board.hash == key {
+                historyManager.index.remember(board, published: true)
+                puzzle = board.makeGame()
+            } else {
+                puzzle = nil
+            }
             guard !Task.isCancelled else { return }
             guard let puzzle else {
                 gameState = .menu
@@ -245,19 +260,59 @@ class GameManager: ObservableObject {
         gameState = .playing
         saveCurrentGame()
         dependencies.recordStart(game)
+        dependencies.sync()
     }
 
-    func loadSharedPuzzle(_ puzzleString: String) {
-        let puzzle = puzzleString.count == 8 ? gameFromShortCode(code: puzzleString) : gameFromString(puzzle: puzzleString)
-        guard let puzzle else { return }
-        generationTask?.cancel()
-        start(puzzle, difficulty: Difficulty.from(puzzle.getRatedDifficulty()))
+    @discardableResult
+    func loadSharedPuzzle(_ input: String) -> Task<Void, Never>? {
+        openPuzzle(input, imported: nil)
     }
 
-    func loadImportedPuzzle(_ data: ImportedPuzzleData) {
-        guard let puzzle = gameFromString(puzzle: data.givensString) else { return }
+    @discardableResult
+    func loadImportedPuzzle(_ data: ImportedPuzzleData) -> Task<Void, Never>? {
+        openPuzzle(data.givensString, imported: data)
+    }
+
+    private func openPuzzle(_ input: String, imported: ImportedPuzzleData?) -> Task<Void, Never>? {
+        guard PuzzleLink.extract(from: input) == input else { return nil }
+        let index = historyManager.index
+        let key = index.key(for: input)
+        let local = index.entry(key)?.board
+        @Sendable func decodeNew() -> SudokuGame? {
+            input.count == 8 ? gameFromShortCode(code: input) : gameFromString(puzzle: input)
+        }
+        func play(_ game: SudokuGame) {
+            start(game, difficulty: Difficulty.from(game.getRatedDifficulty()), imported: imported)
+        }
         generationTask?.cancel()
-        start(puzzle, difficulty: Difficulty.from(puzzle.getRatedDifficulty()), imported: data)
+        if let game = local?.makeGame() {
+            play(game)
+            return nil
+        }
+        guard let lookup = dependencies.lookup else {
+            if local == nil, input.count != 64, let game = decodeNew() { play(game) }
+            return nil
+        }
+        currentGame?.pause()
+        gameState = .loading
+        let task = Task {
+            let game: SudokuGame?
+            if let board = await lookup(key) {
+                index.remember(board, published: true)
+                game = board.makeGame()
+            } else if local == nil, input.count != 64 {
+                game = await Task.detached(priority: .userInitiated) { decodeNew() }.value
+            } else {
+                game = nil
+            }
+            guard !Task.isCancelled else { return }
+            if let game { play(game) } else {
+                gameState = .menu
+                startError = .replay
+            }
+        }
+        generationTask = task
+        return task
     }
 
     func resumeGame() {
@@ -285,6 +340,7 @@ class GameManager: ObservableObject {
     }
 
     func sceneBecameActive() {
+        dependencies.sync()
         guard automaticallyPaused else { return }
         resumeGame()
     }
@@ -304,6 +360,7 @@ class GameManager: ObservableObject {
         }
         dependencies.submitResult(game, won)
         dependencies.recordResult(game.puzzleHash, won, won ? time : nil)
+        dependencies.sync()
         saveStatistics()
         clearSavedGame()
     }
