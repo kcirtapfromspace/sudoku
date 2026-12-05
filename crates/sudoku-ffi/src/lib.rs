@@ -4,6 +4,8 @@ use sudoku_core::{
     HintType, Polarity, Position, ProofCertificate, PuzzleId, Solver,
 };
 
+mod hint_steps;
+pub use hint_steps::{HintMark, HintStep};
 mod rated_puzzles;
 mod rated_templates;
 
@@ -197,6 +199,11 @@ pub struct CellState {
 
 type UndoEntry = (usize, usize, Option<u8>, BitSet);
 
+struct DisplayHint {
+    hint: Hint,
+    after_eliminations: bool,
+}
+
 /// The main Sudoku game interface for mobile platforms
 #[derive(uniffi::Object)]
 pub struct SudokuGame {
@@ -209,7 +216,7 @@ pub struct SudokuGame {
     hints_used: Mutex<usize>,
     mistakes: Mutex<usize>,
     seed: Mutex<Option<u64>>,
-    last_hint: Mutex<Option<Hint>>,
+    last_hint: Mutex<Option<DisplayHint>>,
     se_rating: f32,
 }
 
@@ -418,7 +425,10 @@ impl SudokuGame {
         if let Some(hint) = solver.get_hint(&grid) {
             *self.hints_used.lock().unwrap() += 1;
             let game_hint: GameHint = hint.clone().into();
-            *self.last_hint.lock().unwrap() = Some(hint);
+            *self.last_hint.lock().unwrap() = Some(DisplayHint {
+                hint,
+                after_eliminations: false,
+            });
             Some(game_hint)
         } else {
             None
@@ -430,7 +440,7 @@ impl SudokuGame {
         let grid = self.grid.lock().unwrap();
         let mut last = self.last_hint.lock().unwrap();
         if !matches!(
-            last.as_ref()?.hint_type,
+            last.as_ref()?.hint.hint_type,
             HintType::EliminateCandidates { .. }
         ) {
             return None;
@@ -438,11 +448,23 @@ impl SudokuGame {
         let hint = Solver::new().get_next_placement(&grid)?;
         if let HintType::SetValue { pos, value } = hint.hint_type {
             if grid.get(pos).is_none() && self.solution.lock().unwrap().get(pos) == Some(value) {
-                *last = Some(hint.clone());
+                *last = Some(DisplayHint {
+                    hint: hint.clone(),
+                    after_eliminations: true,
+                });
                 return Some(hint.into());
             }
         }
         None
+    }
+
+    /// Compute evidence on demand so requesting a quick hint stays inexpensive.
+    pub fn get_hint_steps(&self) -> Vec<HintStep> {
+        let grid = self.grid.lock().unwrap();
+        let last = self.last_hint.lock().unwrap();
+        last.as_ref().map_or_else(Vec::new, |display| {
+            hint_steps::walkthrough(&grid, &display.hint, display.after_eliminations)
+        })
     }
 
     /// Get cell roles for hint visualization.
@@ -451,7 +473,7 @@ impl SudokuGame {
     pub fn get_hint_cell_roles(&self, detail_level: u8) -> Vec<u8> {
         let hint_guard = self.last_hint.lock().unwrap();
         match hint_guard.as_ref() {
-            Some(hint) => Self::compute_hint_roles(hint, detail_level)
+            Some(display) => Self::compute_hint_roles(&display.hint, detail_level)
                 .iter()
                 .map(|r| r.to_u8())
                 .collect(),

@@ -129,21 +129,51 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["Digit4"].tap()
         XCTAssertEqual(app.buttons["Cell_0_2"].value as? String, "4")
         app.buttons["Hint"].tap()
-        XCTAssertTrue(app.buttons["Details"].waitForExistence(timeout: 5))
-        app.buttons["Show more"].tap()
-        XCTAssertTrue(app.buttons["Show less"].exists)
-        app.buttons["Show less"].tap()
-        XCTAssertTrue(app.buttons["Show more"].exists)
-        app.staticTexts["HintExplanation"].tap()
-        XCTAssertTrue(app.buttons["Show less"].exists)
-        app.staticTexts["HintExplanation"].tap()
-        XCTAssertTrue(app.buttons["Show more"].exists)
+        let showSteps = app.buttons["Show steps"]
+        XCTAssertTrue(showSteps.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.links.matching(identifier: "HintReference").count, 1)
+        showSteps.tap()
+        let progress = app.staticTexts["HintProgress"]
+        XCTAssertTrue(progress.label.hasPrefix("Step 1 of "))
+        let first = app.staticTexts["HintExplanation"].label
+        app.buttons["Next step"].tap()
+        XCTAssertTrue(progress.label.hasPrefix("Step 2 of "))
+        XCTAssertNotEqual(app.staticTexts["HintExplanation"].label, first)
         capture("Gameplay Landscape")
         XCUIDevice.shared.orientation = .portrait
-        let portraitReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == YES"), object: app.buttons["Digit4"])
-        XCTAssertEqual(XCTWaiter.wait(for: [portraitReady], timeout: 5), .completed)
+        XCTAssertTrue(progress.waitForExistence(timeout: 5))
+        XCTAssertTrue(progress.label.hasPrefix("Step 2 of "))
+        app.buttons["Back"].tap()
+        XCTAssertEqual(app.staticTexts["HintExplanation"].label, first)
         capture("Gameplay Portrait With Hint")
+        app.buttons["Dismiss hint"].tap()
+        XCTAssertTrue(app.buttons["Digit4"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["Cell_0_2"].value as? String, "4")
+    }
+
+    func testHintScrollsToReferenceAtAccessibilityTextSize() {
+        app.launchArguments = ["--ui-testing", "--reset-state", "--puzzle", puzzle,
+                               "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let hint = app.buttons["Hint"]
+        XCTAssertTrue(hint.waitForExistence(timeout: 10))
+        hint.tap()
+        let scroll = app.scrollViews["HintScroll"]
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        let showSteps = app.buttons["Show steps"]
+        for _ in 0..<8 where !showSteps.isHittable { scroll.swipeUp() }
+        showSteps.tap()
+        let text = app.staticTexts["HintExplanation"]
+        XCTAssertTrue(text.label.contains("That leaves"))
+        let reference = app.links["HintReference"]
+        // A landscape phone must scroll. A tablet can fit the whole explanation.
+        if app.frame.height < 500 {
+            XCTAssertFalse(reference.isHittable)
+        }
+        for _ in 0..<12 where !reference.isHittable { scroll.swipeUp() }
+        XCTAssertTrue(reference.isHittable)
+        XCTAssertEqual(app.links.matching(identifier: "HintReference").count, 1)
     }
 
     func testMenuSettingsAndStatisticsScreens() {

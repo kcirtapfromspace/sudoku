@@ -305,6 +305,52 @@ final class GameplayTests: XCTestCase {
         XCTAssertEqual(game.hintsUsed, 1)
     }
 
+    func testWalkingTheHintInBothDirectionsPreservesBoardNotesAndHintCount() throws {
+        let game = try fixture()
+        game.fillAllCandidates()
+        let before = game.cells
+        game.getHint()
+        game.moveHintStep(by: 1)
+        game.moveHintStep(by: -1)
+        let hint = try XCTUnwrap(game.currentHint)
+        let target = hint.row * 9 + hint.col
+        XCTAssertGreaterThan(hint.steps.count, 2)
+        for (index, step) in hint.steps.enumerated() {
+            game.moveHintStep(by: 1)
+            XCTAssertEqual(game.hintStepIndex, index)
+            XCTAssertEqual(game.hintDigits.count, step.marks.count)
+            for mark in step.marks {
+                XCTAssertEqual(game.hintDigits[Int(mark.cell)], Set(mark.digits.map(Int.init)))
+            }
+        }
+        let value = try XCTUnwrap(hint.value)
+        XCTAssertEqual(game.hintDigits[target], [value])
+        game.moveHintStep(by: 1)
+        XCTAssertTrue(game.isHintConclusion)
+        for _ in hint.steps { game.moveHintStep(by: -1) }
+        XCTAssertNil(game.hintStepIndex)
+        XCTAssertTrue(game.hintDigits.isEmpty)
+        XCTAssertEqual(game.cells, before)
+        XCTAssertEqual(game.hintsUsed, 1)
+        game.getHint()
+        game.clearHint()
+        XCTAssertNil(game.hintStepIndex)
+        XCTAssertTrue(game.hintDigits.isEmpty)
+    }
+
+    func testUnsolvableStoredBoardShowsHintNotice() throws {
+        let invalid = "3" + String(Self.solution.dropFirst())
+        let engine = try XCTUnwrap(gameFromPregenerated(puzzleString: invalid, solutionString: Self.solution,
+                                                       difficulty: "Easy", seRating: 1))
+        let game = GameViewModel(cachedGame: engine, difficulty: .easy)
+        game.getHint()
+        XCTAssertNil(game.currentHint)
+        XCTAssertEqual(game.hintNotice, "No hint is available for this position.")
+        XCTAssertEqual(game.hintsUsed, 0)
+        game.clearHint()
+        XCTAssertNil(game.hintNotice)
+    }
+
     func testHintPointsToIncorrectEntryBeforeSuggestingAPlacement() throws {
         let game = try fixture()
         game.selectCell(row: 0, col: 2)
@@ -456,12 +502,19 @@ final class GameplayTests: XCTestCase {
         XCTAssertGreaterThan(hint.seRating, 2)
         let before = game.cells
         let count = game.hintsUsed
+        let steps = try XCTUnwrap(game.currentHint).steps
+        for _ in steps.dropFirst() { game.moveHintStep(by: 1) }
+        XCTAssertTrue(game.isHintConclusion)
+        XCTAssertEqual(game.hintDigits[hint.row * 9 + hint.col], Set(hint.eliminate))
         game.applyHint()
         let preview = try XCTUnwrap(game.currentHint)
         let digit = try XCTUnwrap(preview.value)
         XCTAssertEqual(game.cells, before)
         XCTAssertEqual(game.hintsUsed, count)
         XCTAssertEqual(game.hintDetailLevel, .summary)
+        game.moveHintStep(by: 1)
+        XCTAssertEqual(game.hintStepIndex, 0)
+        XCTAssertEqual(game.currentHint?.steps.last?.marks.first?.digits, Data([UInt8(digit)]))
         game.inputMode = .candidate
         game.applyHint()
         XCTAssertEqual(game.cells[preview.row][preview.col].value, digit)

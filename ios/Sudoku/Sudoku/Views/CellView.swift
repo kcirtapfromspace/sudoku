@@ -7,7 +7,7 @@ struct HintColors {
         switch role {
         case .none: return nil
         case .target: return Color(red: 0.39, green: 0.24, blue: 0.12).opacity(0.6)
-        case .involved: return Color(red: 0.24, green: 0.27, blue: 0.20).opacity(0.5)
+        case .involved: return Color.teal.opacity(0.24)
         case .chainOn: return Color.green.opacity(0.3)
         case .chainOff: return Color.red.opacity(0.3)
         case .fishBase: return Color.blue.opacity(0.3)
@@ -30,6 +30,8 @@ struct CellView: View {
     let showGhosts: Bool
     let showErrors: Bool  // Whether to show error indication
     var hintRole: HintCellRole = .none
+    var hintDigits: Set<Int>?
+    var isHintElimination = false
     var highlightedNumber: Int = 0
     let size: CGFloat
 
@@ -80,12 +82,20 @@ struct CellView: View {
                 Text("\(cell.value)")
                     .font(.system(size: size * 0.55, weight: cell.isGiven ? .bold : .medium, design: .rounded))
                     .foregroundStyle(textColor)
+            } else if let hintDigits {
+                candidatesGrid(hintDigits, opacity: 1, isHint: true)
             } else if !cell.candidates.isEmpty {
                 // User-entered candidates
                 candidatesGrid(cell.candidates, opacity: 1.0)
             } else if showGhosts && !ghostCandidates.isEmpty {
                 // Ghost candidates
                 candidatesGrid(ghostCandidates, opacity: 0.40)
+            }
+
+            if hintDigits != nil && hintRole != .target {
+                Rectangle()
+                    .inset(by: 2)
+                    .stroke(Color.primary.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
             }
 
             // Selected indicator
@@ -98,7 +108,7 @@ struct CellView: View {
     }
 
     @ViewBuilder
-    private func candidatesGrid(_ candidates: Set<Int>, opacity: Double) -> some View {
+    private func candidatesGrid(_ candidates: Set<Int>, opacity: Double, isHint: Bool = false) -> some View {
         let fontSize = size * 0.25
 
         VStack(spacing: 0) {
@@ -108,8 +118,9 @@ struct CellView: View {
                         let num = row * 3 + col + 1
                         let isHighlighted = candidates.contains(num) && highlightedNumber > 0 && num == highlightedNumber
                         Text(candidates.contains(num) ? "\(num)" : " ")
-                            .font(.system(size: fontSize, weight: isHighlighted ? .bold : .medium, design: .monospaced))
-                            .foregroundStyle(isHighlighted ? Color.accentColor : Color.secondary.opacity(opacity))
+                            .font(.system(size: fontSize, weight: isHighlighted || isHint ? .bold : .medium, design: .monospaced))
+                            .strikethrough(isHint && isHintElimination && candidates.contains(num))
+                            .foregroundStyle(isHint ? Color.primary : (isHighlighted ? Color.accentColor : Color.secondary.opacity(opacity)))
                             .frame(width: size / 3, height: size / 3)
                     }
                 }

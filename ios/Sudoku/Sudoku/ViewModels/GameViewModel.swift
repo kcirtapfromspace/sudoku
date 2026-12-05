@@ -15,7 +15,20 @@ class GameViewModel: ObservableObject {
     @Published private(set) var isComplete: Bool = false
     @Published private(set) var currentHint: HintModel?
     @Published private(set) var hintNotice: String?
-    @Published private(set) var hintDetailLevel: HintDetailLevel = .none
+    @Published private(set) var hintStepIndex: Int?
+    var hintDetailLevel: HintDetailLevel {
+        guard currentHint != nil else { return .none }
+        return hintStepIndex == nil ? .summary : .proofDetail
+    }
+    var hintStep: HintStep? {
+        guard let hint = currentHint, let index = hintStepIndex, hint.steps.indices.contains(index) else { return nil }
+        return hint.steps[index]
+    }
+    var isHintConclusion: Bool {
+        guard let index = hintStepIndex, let hint = currentHint else { return false }
+        return index == hint.steps.count - 1
+    }
+    private(set) var hintDigits: [Int: Set<Int>] = [:]
     @Published private(set) var hintCellRoles: [HintCellRole] = Array(repeating: .none, count: 81)
     @Published private(set) var canUndo: Bool = false
     @Published private(set) var canRedo: Bool = false
@@ -580,8 +593,7 @@ class GameViewModel: ObservableObject {
     func getHint() {
         guard !isComplete, !isGameOver else { return }
         if currentHint != nil {
-            hintDetailLevel = .proofDetail
-            updateHintCellRoles()
+            moveHintStep(by: 1)
             return
         }
         if let wrong = cells.joined().first(where: {
@@ -591,7 +603,10 @@ class GameViewModel: ObservableObject {
             hintNotice = "Check the \(wrong.value) in row \(wrong.row + 1), column \(wrong.col + 1) before using a hint."
             return
         }
-        guard let hint = game.getHint() else { return }
+        guard let hint = game.getHint() else {
+            hintNotice = "No hint is available for this position."
+            return
+        }
         showHint(hint)
     }
 
@@ -608,9 +623,20 @@ class GameViewModel: ObservableObject {
             involvedCells: engineHint.involvedCells.map { (row: Int($0.row), col: Int($0.col)) }
         )
         selectedCell = (Int(engineHint.row), Int(engineHint.col))
-        hintDetailLevel = .summary
+        hintStepIndex = nil
         updateHintCellRoles()
         syncFromEngine()
+    }
+
+    func moveHintStep(by offset: Int) {
+        if currentHint?.steps.isEmpty == true {
+            currentHint?.steps = game.getHintSteps()
+        }
+        guard let hint = currentHint else { return }
+        let index = (hintStepIndex ?? -1) + offset
+        guard (-1..<hint.steps.count).contains(index) else { return }
+        hintStepIndex = index < 0 ? nil : index
+        updateHintCellRoles()
     }
 
     func applyHint() {
@@ -636,7 +662,7 @@ class GameViewModel: ObservableObject {
     func clearHint() {
         hintNotice = nil
         currentHint = nil
-        hintDetailLevel = .none
+        hintStepIndex = nil
         updateHintCellRoles()
         game.clearHint()
     }
@@ -646,12 +672,25 @@ class GameViewModel: ObservableObject {
     }
 
     private func updateHintCellRoles() {
-        guard hintDetailLevel != .none else {
+        hintDigits.removeAll()
+        guard let hint = currentHint else {
             hintCellRoles = Array(repeating: .none, count: 81)
             return
         }
         let rawRoles = game.getHintCellRoles(detailLevel: UInt8(hintDetailLevel.rawValue))
-        hintCellRoles = rawRoles.map { Self.hintCellRole(from: $0) }
+        guard let step = hintStep else {
+            hintCellRoles = rawRoles.map(Self.hintCellRole(from:))
+            return
+        }
+        var roles = Array(repeating: HintCellRole.none, count: 81)
+        for mark in step.marks {
+            let index = Int(mark.cell)
+            let role = Self.hintCellRole(from: rawRoles[index])
+            roles[index] = role == .none ? .involved : role
+            hintDigits[index, default: []].formUnion(mark.digits.map(Int.init))
+        }
+        roles[hint.row * 9 + hint.col] = .target
+        hintCellRoles = roles
     }
 
     static func hintCellRole(from raw: UInt8) -> HintCellRole {

@@ -32,7 +32,8 @@ final class GameScreenTests: XCTestCase {
             let hinted = actual.boardLayout(size: size).environmentObject(manager)
             let hint = try hinted.inspect().find(HintPanelView.self).actualView()
             XCTAssertNotNil(game.currentHint)
-            hint.onUpgrade(); XCTAssertEqual(game.hintDetailLevel, .proofDetail)
+            hint.onStep(1); XCTAssertEqual(game.hintStepIndex, 0)
+            XCTAssertTrue(try hinted.inspect().findAll(NumberPadView.self).isEmpty)
             hint.onDismiss(); XCTAssertNil(game.currentHint)
             try ViewTestFixture.render(layout, size: size)
         }
@@ -56,6 +57,8 @@ final class GameScreenTests: XCTestCase {
         try button("NotesMode", in: view).tap(); XCTAssertEqual(game.inputMode, .candidate)
         try button("NotesMode", in: view).tap(); XCTAssertEqual(game.inputMode, .normal)
         try button("Hint", in: view).tap(); XCTAssertNotNil(game.currentHint)
+        let hint = try view.inspect().find(HintPanelView.self).actualView()
+        hint.onDismiss()
         manager.settings.showErrorsImmediately = false
         try button("CheckSolution", in: view).tap(); XCTAssertTrue(state.showingCheckResult)
         XCTAssertTrue(try view.inspect().find(GridView.self).actualView().forceShowErrors)

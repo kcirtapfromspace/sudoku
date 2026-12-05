@@ -129,29 +129,44 @@ struct GameView: View {
     @ViewBuilder
     private var hintPanel: some View {
         if let hint = game.currentHint {
-            HintPanelView(hint: hint, detailLevel: game.hintDetailLevel,
-                          onUpgrade: game.getHint, onDismiss: game.clearHint, onApply: game.applyHint)
+            HintPanelView(hint: hint, stepIndex: game.hintStepIndex, onStep: game.moveHintStep,
+                          onDismiss: game.clearHint, onApply: game.applyHint)
+                .id(hint.id)
         } else if let notice = game.hintNotice {
-            Text(notice)
-                .font(.callout)
-                .accessibilityIdentifier("HintNotice")
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(notice)
+                        .font(.body)
+                        .accessibilityIdentifier("HintNotice")
+                    Button("Dismiss hint", action: game.clearHint)
+                        .buttonStyle(.bordered)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
         }
     }
 
     @ViewBuilder
     func boardLayout(size: CGSize) -> some View {
+        let showingHint = game.currentHint != nil || game.hintNotice != nil
         if size.width > size.height {
             let contentWidth = max(0, size.width - 32)
             let boardSize = max(0, min(size.height - 32, (contentWidth - 20) * 0.48))
             let controlsWidth = max(0, contentWidth - boardSize - 20)
             HStack(spacing: 20) {
                 gridSection(size: boardSize)
-                ScrollView {
-                    VStack(spacing: 12) {
-                        headerSection
+                Group {
+                    if showingHint {
                         hintPanel
-                        numberPadSection
-                        controlsSection(compact: true)
+                    } else {
+                        ScrollView {
+                            VStack(spacing: 12) {
+                                headerSection
+                                numberPadSection
+                                controlsSection(compact: true)
+                            }
+                        }
                     }
                 }
                 .frame(width: controlsWidth)
@@ -161,12 +176,16 @@ struct GameView: View {
             // Portrait layout
             let gridSize = max(0, min(size.width - 32, size.height * 0.55))
             VStack(spacing: 16) {
-                headerSection
-                gridSection(size: gridSize)
-                hintPanel
-                Spacer(minLength: 8)
-                numberPadSection
-                controlsSection(compact: false)
+                if showingHint {
+                    gridSection(size: gridSize)
+                    hintPanel
+                } else {
+                    headerSection
+                    gridSection(size: gridSize)
+                    Spacer(minLength: 8)
+                    numberPadSection
+                    controlsSection(compact: false)
+                }
             }
             .padding()
         }
@@ -179,6 +198,7 @@ struct GameView: View {
         // Detect swipe directions (minimumDistance set high to reduce tap interference)
         DragGesture(minimumDistance: 50)
             .onEnded { gesture in
+                guard game.currentHint == nil, game.hintNotice == nil else { return }
                 let horizontal = gesture.translation.width
                 let vertical = gesture.translation.height
 
@@ -382,9 +402,9 @@ struct GameView: View {
                 game.getHint()
                 hapticFeedback(.medium)
             } label: {
-                Image(systemName: game.currentHint != nil ? "lightbulb.fill" : "lightbulb")
+                Image(systemName: "lightbulb")
             }
-            .accessibilityLabel(game.currentHint == nil ? "Hint" : "Hint details")
+            .accessibilityLabel("Hint")
             .accessibilityIdentifier("Hint")
 
             // Check Solution button (only when not showing errors immediately)
@@ -610,61 +630,88 @@ final class GamePresentation: ObservableObject {
 
 struct HintPanelView: View {
     let hint: HintModel
-    let detailLevel: HintDetailLevel
-    let onUpgrade: () -> Void
+    let stepIndex: Int?
+    let onStep: (Int) -> Void
     let onDismiss: () -> Void
     let onApply: () -> Void
 
-    @State private var isExpanded = false
+    private var isLastStep: Bool { stepIndex == hint.steps.count - 1 }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(hint.technique)
-                    .font(.headline)
-                    .foregroundStyle(.green)
-                Text(String(format: "SE %.1f", hint.seRating))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Spacer()
-                if detailLevel == .summary {
-                    Button("Details") { onUpgrade() }
-                        .font(.caption)
-                } else {
-                    Text("Proof shown")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Button { onDismiss() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityLabel("Dismiss hint")
-            }
-            Text(hint.explanation)
-                .accessibilityIdentifier("HintExplanation")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(isExpanded ? nil : 3)
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isExpanded.toggle()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(hint.technique)
+                            .font(.headline)
+                        Text(String(format: "SE %.1f", hint.seRating))
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
+                    Spacer()
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("Dismiss hint")
                 }
-            HStack {
-                Button(isExpanded ? "Show less" : "Show more") {
-                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+
+                if let index = stepIndex, hint.steps.indices.contains(index) {
+                    let step = hint.steps[index]
+                    Text("Step \(index + 1) of \(hint.steps.count)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("HintProgress")
+                    Text(step.title)
+                        .font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    explanation(step.explanation)
+                } else {
+                    explanation(hint.explanation)
                 }
-                .font(.caption)
-                Spacer()
-                Button(hint.value.map { "Place \($0)" } ?? "Preview next digit", action: onApply)
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("HintAction")
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { actions }
+                    VStack(alignment: .leading, spacing: 8) { actions }
+                }
+                Link("Technique reference", destination: URL(string: "https://ukodus.now/techniques/")!)
+                    .font(.callout)
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier("HintReference")
             }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(.ultraThinMaterial))
+        .id(stepIndex)
+        .accessibilityIdentifier("HintScroll")
+        .background(RoundedRectangle(cornerRadius: 12).fill(.thinMaterial))
+    }
+
+    private func explanation(_ text: String) -> some View {
+        Text(text)
+            .font(.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("HintExplanation")
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if stepIndex != nil {
+            Button("Back") { onStep(-1) }
+                .buttonStyle(.bordered)
+        }
+        if !isLastStep {
+            Button(stepIndex == nil ? "Show steps" : "Next step") { onStep(1) }
+                .buttonStyle(.borderedProminent)
+        }
+        if stepIndex == nil || isLastStep {
+            Button(hint.value.map { "Place \($0)" } ?? "Preview next digit", action: onApply)
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("HintAction")
+        }
     }
 }
 

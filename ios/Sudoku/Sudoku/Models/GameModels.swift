@@ -85,7 +85,8 @@ struct CellModel: Identifiable, Equatable {
 
 // MARK: - Hint Model
 
-struct HintModel {
+struct HintModel: Identifiable {
+    let id = UUID()
     let row: Int
     let col: Int
     let value: Int? // Value to set, if applicable
@@ -94,6 +95,7 @@ struct HintModel {
     let technique: String
     let seRating: Float
     let involvedCells: [(row: Int, col: Int)]
+    var steps: [HintStep] = []
 }
 
 // MARK: - Hint Detail Level

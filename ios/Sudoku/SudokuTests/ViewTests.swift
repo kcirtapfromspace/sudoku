@@ -173,22 +173,19 @@ final class GameplayViewTests: XCTestCase {
         XCTAssertEqual(WiggleEffect(progress: 0).effectValue(size: CGSize(width: 40, height: 40)), ProjectionTransform(.identity))
     }
 
-    func testHintSummaryOffersDetailsAndDismissCallbacks() throws {
-        let hint = HintModel(row: 0, col: 2, value: 4, eliminate: [], explanation: "Only 4 fits this cell.", technique: "Naked Single", seRating: 1, involvedCells: [(0, 2)])
-        var upgrades = 0
-        var dismissals = 0
-        var applications = 0
-        let view = HintPanelView(hint: hint, detailLevel: .summary, onUpgrade: { upgrades += 1 }, onDismiss: { dismissals += 1 }, onApply: { applications += 1 })
-        XCTAssertEqual(try view.inspect().find(text: hint.explanation).string(), hint.explanation)
-        try view.inspect().find(button: "Details").tap()
-        XCTAssertEqual(upgrades, 1)
-        let buttons = try view.inspect().findAll(ViewType.Button.self)
-        try buttons[1].tap()
-        XCTAssertEqual(dismissals, 1)
-        try view.inspect().find(button: "Place 4").tap()
-        XCTAssertEqual(applications, 1)
-        let detailed = HintPanelView(hint: hint, detailLevel: .proofDetail, onUpgrade: {}, onDismiss: {}, onApply: {})
-        XCTAssertEqual(try detailed.inspect().find(text: "Proof shown").string(), "Proof shown")
+    func testHintPanelShowsFullExplanationAndOneReference() throws {
+        let game = try ViewTestFixture.game()
+        game.getHint()
+        let hint = try XCTUnwrap(game.currentHint)
+        let panel = HintPanelView(hint: hint, stepIndex: nil, onStep: game.moveHintStep,
+                                  onDismiss: game.clearHint, onApply: game.applyHint)
+        let scroll = try panel.inspect().find(ViewType.ScrollView.self)
+        XCTAssertEqual(try scroll.find(text: hint.explanation).string(), hint.explanation)
+        let links = scroll.findAll(ViewType.Link.self)
+        XCTAssertEqual(links.count, 1)
+        XCTAssertEqual(try links.first?.url().absoluteString, "https://ukodus.now/techniques/")
+        try ViewTestFixture.render(panel.environment(\.sizeCategory, .accessibilityExtraExtraExtraLarge),
+                                   size: CGSize(width: 260, height: 180))
     }
 }
 

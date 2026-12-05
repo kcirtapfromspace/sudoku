@@ -25,13 +25,15 @@ struct GridView: View {
                             CellView(
                                 cell: game.cells[row][col],
                                 isSelected: game.selectedCell?.row == row && game.selectedCell?.col == col,
-                                isRelated: gameManager.settings.highlightRelatedCells && game.isRelated(to: (row, col)),
-                                hasSameValue: gameManager.settings.highlightSameNumbers && game.hasSameValue(as: (row, col)),
-                                isNakedSingle: gameManager.settings.highlightValidCells && game.isNakedSingle(row: row, col: col),
+                                isRelated: game.currentHint == nil && gameManager.settings.highlightRelatedCells && game.isRelated(to: (row, col)),
+                                hasSameValue: game.currentHint == nil && gameManager.settings.highlightSameNumbers && game.hasSameValue(as: (row, col)),
+                                isNakedSingle: game.currentHint == nil && gameManager.settings.highlightValidCells && game.isNakedSingle(row: row, col: col),
                                 ghostCandidates: gameManager.settings.ghostHintsEnabled ? game.getValidCandidates(row: row, col: col) : [],
                                 showGhosts: gameManager.settings.ghostHintsEnabled,
                                 showErrors: forceShowErrors || gameManager.settings.showErrorsImmediately,
                                 hintRole: game.hintCellRole(row: row, col: col),
+                                hintDigits: game.hintDigits[row * 9 + col],
+                                isHintElimination: game.isHintConclusion && game.currentHint?.value == nil,
                                 highlightedNumber: game.selectedValue,
                                 size: cellSize
                             )
@@ -51,7 +53,7 @@ struct GridView: View {
                             }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Row \(row + 1), column \(col + 1)")
-                            .accessibilityValue(game.cells[row][col].accessibilityValue(showErrors: forceShowErrors || gameManager.settings.showErrorsImmediately))
+                            .accessibilityValue(cellDescription(row: row, col: col))
                             .accessibilityAddTraits(.isButton)
                             .accessibilityAddTraits(game.selectedCell?.row == row && game.selectedCell?.col == col ? .isSelected : [])
                             .accessibilityIdentifier("Cell_\(row)_\(col)")
@@ -83,6 +85,19 @@ struct GridView: View {
                 }
             }
         }
+    }
+
+    private func cellDescription(row: Int, col: Int) -> String {
+        let cell = game.cells[row][col]
+        let value = cell.accessibilityValue(showErrors: forceShowErrors || gameManager.settings.showErrorsImmediately)
+        let role = game.hintCellRole(row: row, col: col)
+        guard role != .none else { return value }
+        let label = role == .target ? "Hint target" : "Hint evidence"
+        guard cell.isEmpty, let digits = game.hintDigits[row * 9 + col], !digits.isEmpty else {
+            return value + ". " + label
+        }
+        let action = game.isHintConclusion && game.currentHint?.value == nil ? "Rule out" : "Candidates"
+        return "\(label). \(action) " + digits.sorted().map(String.init).joined(separator: ", ")
     }
 
     private func hapticFeedback(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
