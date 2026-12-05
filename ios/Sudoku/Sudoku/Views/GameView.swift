@@ -57,6 +57,9 @@ struct GameView: View {
                 .zIndex(99)
             }
         }
+        .sheet(item: $presentation.walkthrough) { mode in
+            DeductionWalkthroughView(game: game, mode: mode)
+        }
         .onAppear {
             if game.isComplete { presentation.revealCompletion() }
         }
@@ -130,7 +133,8 @@ struct GameView: View {
     private var hintPanel: some View {
         if let hint = game.currentHint {
             HintPanelView(hint: hint, stepIndex: game.hintStepIndex, onStep: game.moveHintStep,
-                          onDismiss: game.clearHint, onApply: game.applyHint)
+                          onDismiss: game.clearHint, onApply: game.applyHint,
+                          onWalkthrough: { presentation.walkthrough = .digit })
                 .id(hint.id)
         } else if let notice = game.hintNotice {
             ScrollView {
@@ -270,14 +274,22 @@ struct GameView: View {
             Spacer()
 
             // Difficulty + SE rating
-            VStack(spacing: 2) {
-                Text(game.difficulty.displayName)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Text(String(format: "SE %.1f", game.seRating))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+            Button {
+                presentation.walkthrough = .rating
+            } label: {
+                VStack(spacing: 2) {
+                    Text(game.difficulty.displayName)
+                        .font(.subheadline)
+                    HStack(spacing: 3) {
+                        Text(String(format: "SE %.1f", game.seRating))
+                        Image(systemName: "info.circle")
+                    }
+                    .font(.caption.monospacedDigit())
+                }
+                .frame(minHeight: 44)
             }
+            .accessibilityLabel(String(format: "Puzzle rating %.1f. Show the hardest step", game.seRating))
+            .accessibilityIdentifier("PuzzleRating")
 
             Spacer()
 
@@ -483,6 +495,7 @@ final class GamePresentation: ObservableObject {
     @Published var showCelebration = false
     @Published var heartShake = false
     @Published var showingCheckResult = false
+    @Published var walkthrough: DeductionWalkthroughMode?
     @Published var showingShareSheet = false
     @Published var showCompletionOverlay = false
     #if DEBUG
@@ -634,6 +647,7 @@ struct HintPanelView: View {
     let onStep: (Int) -> Void
     let onDismiss: () -> Void
     let onApply: () -> Void
+    var onWalkthrough: () -> Void = {}
 
     private var isLastStep: Bool { stepIndex == hint.steps.count - 1 }
 
@@ -672,6 +686,11 @@ struct HintPanelView: View {
                     explanation(hint.explanation)
                 }
 
+                if hint.value == nil {
+                    Button("Show how this digit was found", action: onWalkthrough)
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("ShowDigitWalkthrough")
+                }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) { actions }
                     VStack(alignment: .leading, spacing: 8) { actions }

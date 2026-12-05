@@ -478,6 +478,34 @@ final class GameplayTests: XCTestCase {
         XCTAssertFalse(restored.cells[0][2].isGiven)
     }
 
+    func testDeductionReplayPreservesNotesAndPlacesOnlyTheFinalDigit() async throws {
+        let game = try fixture("8..........36....5.7..9.2...5...7.......457.....1...3...1....68..85...1..9....4..")
+        for _ in 0..<5 { game.getHint(); game.applyHint() }
+        game.fillAllCandidates()
+        game.getHint()
+        let cells = game.cells
+        let hintsUsed = game.hintsUsed
+        let frames = await game.deductionFrames(for: .digit)
+        XCTAssertEqual(frames.first?.hint.technique, "Naked Pair")
+        let forcing = frames.filter { $0.hint.technique == "Dynamic Forcing Chain" && $0.hint.row == 0 && $0.hint.col == 3 }
+        XCTAssertEqual(forcing.flatMap { Array($0.hint.eliminate) }, [2, 3, 4])
+        let final = try XCTUnwrap(frames.last)
+        XCTAssertEqual(final.candidates[3], 1 << 7)
+        XCTAssertEqual(final.hint.value, 7)
+        let rating = await game.deductionFrames(for: .rating)
+        XCTAssertEqual(rating.first?.hint.technique, "Dynamic Forcing Chain")
+        XCTAssertFalse(rating.contains(where: \.usesSearch))
+        XCTAssertEqual(game.cells, cells)
+        XCTAssertEqual(game.hintsUsed, hintsUsed)
+        game.placeWalkthroughDigit(frames[0])
+        XCTAssertEqual(game.cells, cells)
+        game.placeWalkthroughDigit(final)
+        XCTAssertEqual(game.cells[0][3].value, 7)
+        XCTAssertEqual(game.hintsUsed, hintsUsed)
+        game.undo()
+        XCTAssertEqual(game.cells, cells)
+    }
+
     func testAdvancedHintRetainsEliminationsAndProofInformation() async throws {
         // Reference puzzle from sudoku-core's advanced technique profile regression.
         let game = try fixture("030008002000190040108040000809060003400000790010920800061030000000000035000006000")

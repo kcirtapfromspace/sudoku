@@ -590,6 +590,24 @@ class GameViewModel: ObservableObject {
 
     // MARK: - Hints
 
+    func deductionFrames(for mode: DeductionWalkthroughMode) async -> [DeductionFrame] {
+        let engine = game
+        return await Task.detached(priority: .userInitiated) {
+            switch mode {
+            case .digit: return engine.deductionsToNextDigit()
+            case .rating: return engine.hardestDeductions()
+            }
+        }.value
+    }
+
+    func placeWalkthroughDigit(_ frame: DeductionFrame) {
+        let hint = frame.hint
+        guard !isComplete, !isGameOver, currentHint != nil, let digit = hint.value,
+              frame.values.elementsEqual(cells.joined().map { UInt8($0.value) }),
+              game.getSolutionValue(row: hint.row, col: hint.col) == digit else { return }
+        setValue(Int(digit), at: Int(hint.row), col: Int(hint.col))
+    }
+
     func getHint() {
         guard !isComplete, !isGameOver else { return }
         if currentHint != nil {

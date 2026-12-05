@@ -4,6 +4,8 @@ use sudoku_core::{
     HintType, Polarity, Position, ProofCertificate, PuzzleId, Solver,
 };
 
+mod deduction_replay;
+pub use deduction_replay::DeductionFrame;
 mod hint_steps;
 pub use hint_steps::{HintMark, HintStep};
 mod rated_puzzles;
@@ -460,7 +462,8 @@ impl SudokuGame {
 
     /// Compute evidence on demand so requesting a quick hint stays inexpensive.
     pub fn get_hint_steps(&self) -> Vec<HintStep> {
-        let grid = self.grid.lock().unwrap();
+        let mut grid = self.grid.lock().unwrap().deep_clone();
+        grid.recalculate_candidates();
         let last = self.last_hint.lock().unwrap();
         last.as_ref().map_or_else(Vec::new, |display| {
             hint_steps::walkthrough(&grid, &display.hint, display.after_eliminations)
