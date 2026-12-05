@@ -78,6 +78,9 @@ struct DeductionWalkthroughView: View {
                             Text(proof.title).font(.headline)
                             Text(proof.explanation)
                         } else {
+                            if let action = frame.steps.last {
+                                Text(action.title).font(.headline)
+                            }
                             Text(frame.hint.explanation)
                         }
                         if !frame.steps.isEmpty {

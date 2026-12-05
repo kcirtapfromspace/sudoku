@@ -51,6 +51,7 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.buttons["Next proof step"].exists)
         app.buttons["Next deduction"].tap()
         XCTAssertTrue(app.staticTexts["Deduction 2 of 26"].exists)
+        XCTAssertTrue(app.staticTexts["Rule out 9 in r2c7"].exists)
         app.buttons["Previous deduction"].tap()
         XCTAssertTrue(progress.exists)
         app.buttons["Done"].tap()
