@@ -6,6 +6,11 @@ final class ScreenshotTests: XCTestCase {
     private let puzzle = "530070000600195000098000060800060003400803001700020006060000280000419005000080079"
     private let almostComplete = "034678912672195348198342567859761423426853791713924856961537284287419635345286179"
 
+    private var hintReferences: XCUIElementQuery {
+        // SwiftUI exposes Link as a button on older iOS runtimes.
+        app.descendants(matching: .any).matching(identifier: "HintReference")
+    }
+
     override func setUpWithError() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -131,7 +136,7 @@ final class ScreenshotTests: XCTestCase {
         app.buttons["Hint"].tap()
         let showSteps = app.buttons["Show steps"]
         XCTAssertTrue(showSteps.waitForExistence(timeout: 5))
-        XCTAssertEqual(app.links.matching(identifier: "HintReference").count, 1)
+        XCTAssertEqual(hintReferences.count, 1)
         showSteps.tap()
         let progress = app.staticTexts["HintProgress"]
         XCTAssertTrue(progress.label.hasPrefix("Step 1 of "))
@@ -166,14 +171,14 @@ final class ScreenshotTests: XCTestCase {
         showSteps.tap()
         let text = app.staticTexts["HintExplanation"]
         XCTAssertTrue(text.label.contains("That leaves"))
-        let reference = app.links["HintReference"]
+        let reference = hintReferences.firstMatch
         // A landscape phone must scroll. A tablet can fit the whole explanation.
         if app.frame.height < 500 {
             XCTAssertFalse(reference.isHittable)
         }
         for _ in 0..<12 where !reference.isHittable { scroll.swipeUp() }
         XCTAssertTrue(reference.isHittable)
-        XCTAssertEqual(app.links.matching(identifier: "HintReference").count, 1)
+        XCTAssertEqual(hintReferences.count, 1)
     }
 
     func testMenuSettingsAndStatisticsScreens() {
