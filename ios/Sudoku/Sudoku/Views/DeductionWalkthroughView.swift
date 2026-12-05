@@ -157,14 +157,28 @@ struct DeductionBoard: View {
                              candidates: digits, hasConflict: false)
         let marked = mark.map { Set($0.digits.map(Int.init)) } ?? digits
         let visible = target ? digits : marked
-        return CellView(cell: cell, isSelected: false, isRelated: false, hasSameValue: false,
-                        isNakedSingle: false, ghostCandidates: [], showGhosts: false, showErrors: false,
-                        hintRole: target ? .target : (involved ? (role == .none ? .involved : role) : .none),
-                        hintDigits: (target || involved) ? visible : nil, isHintElimination: strike,
-                        struckDigits: removed, size: size / 9)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Row \(row + 1), column \(col + 1)\(target ? ", target" : (involved ? ", evidence" : ""))")
-            .accessibilityValue(value == 0 ? "Candidates " + visible.sorted().map(String.init).joined(separator: ", ")
-                                + (strike ? ". Rule out " + removed.sorted().map(String.init).joined(separator: ", ") : "") : String(value))
+        var highlight: HintCellRole = .none
+        if target {
+            highlight = .target
+        } else if involved {
+            highlight = role == .none ? .involved : role
+        }
+        let overlay: Set<Int>? = target || involved ? visible : nil
+        let square = CellView(cell: cell, isSelected: false, isRelated: false, hasSameValue: false,
+                              isNakedSingle: false, ghostCandidates: [], showGhosts: false, showErrors: false,
+                              hintRole: highlight, hintDigits: overlay, isHintElimination: strike,
+                              struckDigits: removed, size: size / 9)
+        let suffix = target ? ", target" : (involved ? ", evidence" : "")
+        let label = "Row \(row + 1), column \(col + 1)" + suffix
+        var description = String(value)
+        if value == 0 {
+            description = "Candidates " + visible.sorted().map(String.init).joined(separator: ", ")
+            if strike {
+                description += ". Rule out " + removed.sorted().map(String.init).joined(separator: ", ")
+            }
+        }
+        return square.accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(description))
     }
 }
