@@ -6,6 +6,8 @@ struct GameView: View {
     @EnvironmentObject var gameManager: GameManager
     @ObservedObject var game: GameViewModel
     @StateObject private var presentation: GamePresentation
+    @State private var showsDigitReplay = false
+    @State private var digitReplay = DeductionReplay()
     private var konamiDetector: KonamiCodeDetector { presentation.konamiDetector }
 
     init(game: GameViewModel, presentation: GamePresentation? = nil) {
@@ -57,9 +59,15 @@ struct GameView: View {
                 .zIndex(99)
             }
         }
-        .sheet(item: $presentation.walkthrough) { mode in
-            DeductionWalkthroughView(game: game, mode: mode)
+        .sheet(isPresented: $presentation.showingRating) {
+            PuzzleRatingWalkthrough(game: game)
         }
+        .task(id: showsDigitReplay) {
+            guard showsDigitReplay else { return }
+            let frames = await game.deductionFrames(for: .digit)
+            if !Task.isCancelled { digitReplay.frames = frames }
+        }
+        .onChange(of: game.currentHint?.id) { _ in showsDigitReplay = false }
         .onAppear {
             if game.isComplete { presentation.revealCompletion() }
         }
@@ -131,10 +139,15 @@ struct GameView: View {
 
     @ViewBuilder
     private var hintPanel: some View {
-        if let hint = game.currentHint {
+        if showsDigitReplay {
+            DeductionReplayPanel(game: game, mode: .digit, replay: $digitReplay, onDone: { showsDigitReplay = false })
+        } else if let hint = game.currentHint {
             HintPanelView(hint: hint, stepIndex: game.hintStepIndex, onStep: game.moveHintStep,
                           onDismiss: game.clearHint, onApply: game.applyHint,
-                          onWalkthrough: { presentation.walkthrough = .digit })
+                          onWalkthrough: {
+                              digitReplay = DeductionReplay()
+                              showsDigitReplay = true
+                          })
                 .id(hint.id)
         } else if let notice = game.hintNotice {
             ScrollView {
@@ -165,33 +178,41 @@ struct GameView: View {
                         hintPanel
                     } else {
                         ScrollView {
-                            VStack(spacing: 12) {
+                            VStack(spacing: 8) {
                                 headerSection
                                 numberPadSection
                                 controlsSection(compact: true)
+                                    .padding(.top, 4)
                             }
                         }
                     }
                 }
                 .frame(width: controlsWidth)
             }
-            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(16)
         } else {
-            // Portrait layout
             let gridSize = max(0, min(size.width - 32, size.height * 0.55))
             VStack(spacing: 16) {
+                headerSection
+                    .fixedSize(horizontal: false, vertical: true)
+                gridSection(size: gridSize)
                 if showingHint {
-                    gridSection(size: gridSize)
                     hintPanel
                 } else {
-                    headerSection
-                    gridSection(size: gridSize)
-                    Spacer(minLength: 8)
-                    numberPadSection
-                    controlsSection(compact: false)
+                    GeometryReader { controls in
+                        ScrollView {
+                            VStack(spacing: 32) {
+                                numberPadSection
+                                controlsSection(compact: false)
+                            }
+                            .frame(minHeight: controls.size.height, alignment: .bottom)
+                        }
+                    }
                 }
             }
-            .padding()
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
     }
 
@@ -275,7 +296,7 @@ struct GameView: View {
 
             // Difficulty + SE rating
             Button {
-                presentation.walkthrough = .rating
+                presentation.showingRating = true
             } label: {
                 VStack(spacing: 2) {
                     Text(game.difficulty.displayName)
@@ -319,9 +340,15 @@ struct GameView: View {
 
     // MARK: - Grid
 
+    @ViewBuilder
     private func gridSection(size: CGFloat) -> some View {
-        GridView(game: game, size: size, forceShowErrors: presentation.showingCheckResult)
-            .frame(width: size, height: size)
+        if showsDigitReplay, let frame = digitReplay.frame {
+            DeductionBoard(frame: frame, proof: digitReplay.proof, givens: game.cells, size: size)
+        } else {
+            GridView(game: game, size: size, forceShowErrors: presentation.showingCheckResult)
+                .frame(width: size, height: size)
+                .disabled(showsDigitReplay)
+        }
     }
 
     // MARK: - Number Pad
@@ -495,7 +522,7 @@ final class GamePresentation: ObservableObject {
     @Published var showCelebration = false
     @Published var heartShake = false
     @Published var showingCheckResult = false
-    @Published var walkthrough: DeductionWalkthroughMode?
+    @Published var showingRating = false
     @Published var showingShareSheet = false
     @Published var showCompletionOverlay = false
     #if DEBUG

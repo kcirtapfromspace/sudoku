@@ -1,30 +1,53 @@
 import SwiftUI
 
-enum DeductionWalkthroughMode: String, Identifiable {
+enum DeductionWalkthroughMode {
     case digit, rating
-    var id: Self { self }
 }
 
-struct DeductionWalkthroughView: View {
+struct DeductionReplay {
+    var frames: [DeductionFrame]?
+    var index = 0
+    var proofIndex: Int?
+
+    var frame: DeductionFrame? {
+        guard let frames, frames.indices.contains(index) else { return nil }
+        return frames[index]
+    }
+
+    var proof: HintStep? {
+        guard let frame, let proofIndex else { return nil }
+        return frame.steps[proofIndex]
+    }
+
+    mutating func move(to index: Int) {
+        proofIndex = nil
+        self.index = index
+    }
+}
+
+struct PuzzleRatingWalkthrough: View {
     @ObservedObject var game: GameViewModel
-    let mode: DeductionWalkthroughMode
     @Environment(\.dismiss) private var dismiss
     @State private var requested = false
-    @State private var frames: [DeductionFrame]?
-    @State private var index = 0
-    @State private var proofIndex: Int?
+    @State private var replay = DeductionReplay()
 
     var body: some View {
         NavigationStack {
             Group {
-                if let frames {
-                    if frames.indices.contains(index) {
-                        replay(frames)
-                    } else {
-                        Text("A verified walkthrough is unavailable for this puzzle.")
-                            .padding()
+                if let frame = replay.frame {
+                    GeometryReader { geometry in
+                        let landscape = geometry.size.width > geometry.size.height
+                        let size = max(0, min(geometry.size.width * (landscape ? 0.48 : 1) - 24,
+                                              geometry.size.height * (landscape ? 1 : 0.52) - 12))
+                        let layout = landscape ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 12))
+                        layout {
+                            DeductionBoard(frame: frame, proof: replay.proof, givens: game.cells, size: size)
+                            DeductionReplayPanel(game: game, mode: .rating, replay: $replay, onDone: { dismiss() })
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     }
-                } else if mode == .rating && !requested {
+                } else if !requested {
                     VStack(spacing: 16) {
                         Text(String(format: "SE %.1f", game.seRating)).font(.largeTitle.bold())
                         Text("The rating describes the hardest step on the solver’s path from the original clues. Explore that position on a read-only board.")
@@ -34,90 +57,100 @@ struct DeductionWalkthroughView: View {
                     .multilineTextAlignment(.center)
                     .padding()
                 } else {
-                    ProgressView("Finding the deductions…")
+                    DeductionReplayPanel(game: game, mode: .rating, replay: $replay, onDone: { dismiss() })
                 }
             }
-            .navigationTitle(mode == .rating ? "Puzzle rating" : "How this digit was found")
+            .navigationTitle("Puzzle rating")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .task(id: requested) {
-                guard mode == .digit || requested else { return }
-                let result = await game.deductionFrames(for: mode)
-                if !Task.isCancelled { frames = result }
+                guard requested else { return }
+                let frames = await game.deductionFrames(for: .rating)
+                if !Task.isCancelled { replay.frames = frames }
             }
         }
     }
+}
 
-    private func replay(_ frames: [DeductionFrame]) -> some View {
-        let frame = frames[index]
-        let proof = proofIndex.map { frame.steps[$0] }
-        return GeometryReader { geometry in
-            let landscape = geometry.size.width > geometry.size.height
-            let size = max(0, min(geometry.size.width * (landscape ? 0.48 : 1) - 24,
-                                  geometry.size.height * (landscape ? 1 : 0.52) - 12))
-            let layout = landscape ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 12))
-            layout {
-                DeductionBoard(frame: frame, proof: proof, givens: game.cells, size: size)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if mode == .rating {
-                            Text(frame.usesSearch ? "First use of search" : "Hardest logical step")
-                                .font(.subheadline)
-                            if frames.contains(where: \.usesSearch) {
-                                Text("The solver used backtracking on this puzzle. You can inspect the first search position and any logical deduction shown here.")
-                                    .font(.callout)
-                            }
-                        } else {
-                            Text("Deduction \(index + 1) of \(frames.count)").font(.subheadline.monospacedDigit())
-                        }
-                        Text(frame.hint.technique + String(format: " · SE %.1f", frame.hint.seRating))
-                            .font(.title3.bold()).accessibilityAddTraits(.isHeader)
-                        if let proof {
-                            Text(proof.title).font(.headline)
-                            Text(proof.explanation)
-                        } else {
-                            if let action = frame.steps.last {
-                                Text(action.title).font(.headline)
-                            }
-                            Text(frame.hint.explanation)
-                        }
-                        if !frame.steps.isEmpty {
-                            Button(proofIndex == nil ? "Explain this deduction" :
-                                    (proofIndex == frame.steps.count - 1 ? "Back to deduction" : "Next proof step")) {
-                                proofIndex = proofIndex == frame.steps.count - 1 ? nil : (proofIndex ?? -1) + 1
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        if index + 1 < frames.count {
-                            Button(mode == .rating ? "Show search position" : "Next deduction") { move(to: index + 1) }
-                                .buttonStyle(.borderedProminent)
-                        } else if mode == .digit, let value = frame.hint.value {
-                            Button("Place \(value)") {
-                                game.placeWalkthroughDigit(frame)
-                                dismiss()
-                            }
-                                .buttonStyle(.borderedProminent)
-                        }
-                        if index > 0 {
-                            Button(mode == .rating ? "Show hardest logical step" : "Previous deduction") { move(to: index - 1) }
-                        }
+struct DeductionReplayPanel: View {
+    @ObservedObject var game: GameViewModel
+    let mode: DeductionWalkthroughMode
+    @Binding var replay: DeductionReplay
+    let onDone: () -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if mode == .digit {
+                    HStack {
+                        Text("How this digit was found").font(.headline)
+                        Spacer()
+                        Button("Done", action: onDone).buttonStyle(.bordered)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom)
                 }
-                .id("\(index)-\(proofIndex ?? -1)")
+                if let frames = replay.frames, let frame = replay.frame {
+                    details(frames, frame: frame)
+                } else if replay.frames == nil {
+                    ProgressView("Finding the deductions…")
+                } else {
+                    Text("A verified walkthrough is unavailable for this puzzle.")
+                }
             }
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom)
         }
+        .id("\(replay.index)-\(replay.proofIndex ?? -1)")
     }
 
-    private func move(to newIndex: Int) {
-        proofIndex = nil
-        index = newIndex
+    @ViewBuilder
+    private func details(_ frames: [DeductionFrame], frame: DeductionFrame) -> some View {
+        let index = replay.index
+        let proofIndex = replay.proofIndex
+        let proof = replay.proof
+        if mode == .rating {
+            Text(frame.usesSearch ? "First use of search" : "Hardest logical step")
+                .font(.subheadline)
+            if frames.contains(where: \.usesSearch) {
+                Text("The solver used backtracking on this puzzle. You can inspect the first search position and any logical deduction shown here.")
+                    .font(.callout)
+            }
+        } else {
+            Text("Deduction \(index + 1) of \(frames.count)").font(.subheadline.monospacedDigit())
+        }
+        Text(frame.hint.technique + String(format: " · SE %.1f", frame.hint.seRating))
+            .font(.title3.bold()).accessibilityAddTraits(.isHeader)
+        if let proof {
+            Text(proof.title).font(.headline)
+            Text(proof.explanation)
+        } else {
+            if let action = frame.steps.last {
+                Text(action.title).font(.headline)
+            }
+            Text(frame.hint.explanation)
+        }
+        if !frame.steps.isEmpty {
+            Button(proofIndex == nil ? "Explain this deduction" :
+                    (proofIndex == frame.steps.count - 1 ? "Back to deduction" : "Next proof step")) {
+                replay.proofIndex = proofIndex == frame.steps.count - 1 ? nil : (proofIndex ?? -1) + 1
+            }
+            .buttonStyle(.bordered)
+        }
+        if index + 1 < frames.count {
+            Button(mode == .rating ? "Show search position" : "Next deduction") { replay.move(to: index + 1) }
+                .buttonStyle(.borderedProminent)
+        } else if mode == .digit, let value = frame.hint.value {
+            Button("Place \(value)") {
+                game.placeWalkthroughDigit(frame)
+                onDone()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        if index > 0 {
+            Button(mode == .rating ? "Show hardest logical step" : "Previous deduction") { replay.move(to: index - 1) }
+        }
     }
 }
 
@@ -177,8 +210,10 @@ struct DeductionBoard: View {
                 description += ". Rule out " + removed.sorted().map(String.init).joined(separator: ", ")
             }
         }
-        return square.accessibilityElement(children: .ignore)
+        return square.contentShape(Rectangle())
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(label))
             .accessibilityValue(Text(description))
+            .accessibilityIdentifier("Cell_\(row)_\(col)")
     }
 }

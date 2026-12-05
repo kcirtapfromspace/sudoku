@@ -43,19 +43,24 @@ final class ScreenshotTests: XCTestCase {
 
     func testDigitWalkthroughShowsOrderedDeductionsAndDismissesBackToHint() {
         launch(puzzle: "8...5......36....5.75.9.2...5...7.......457.....1..53.5.1....68..85...1..9....45.")
+        XCTAssertTrue(app.buttons["Hint"].waitForExistence(timeout: 10))
+        let originalBoard = puzzleGridFrame
         app.buttons["Hint"].tap()
         app.buttons["ShowDigitWalkthrough"].tap()
         let progress = app.staticTexts["Deduction 1 of 26"]
         XCTAssertTrue(progress.waitForExistence(timeout: 30))
+        XCTAssertEqual(puzzleGridFrame, originalBoard)
         app.buttons["Explain this deduction"].tap()
         XCTAssertTrue(app.buttons["Next proof step"].exists)
         app.buttons["Next deduction"].tap()
         XCTAssertTrue(app.staticTexts["Deduction 2 of 26"].exists)
         XCTAssertTrue(app.staticTexts["Rule out 9 in r2c7"].exists)
+        XCTAssertEqual(puzzleGridFrame, originalBoard)
         app.buttons["Previous deduction"].tap()
         XCTAssertTrue(progress.exists)
         app.buttons["Done"].tap()
         XCTAssertTrue(app.buttons["ShowDigitWalkthrough"].exists)
+        XCTAssertEqual(puzzleGridFrame, originalBoard)
     }
 
     func testRatingShowsLogicalAndSearchPositionsOnAReadOnlyBoard() {
@@ -150,6 +155,31 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Game Stats"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["View Leaderboard"].exists)
         capture("Completed Game")
+    }
+
+    private var puzzleGridFrame: CGRect {
+        let cells = app.descendants(matching: .any)
+        return cells["Cell_0_0"].firstMatch.frame.union(cells["Cell_8_8"].firstMatch.frame)
+    }
+
+    func testHintKeepsPuzzleGridInPlace() {
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            XCUIDevice.shared.orientation = orientation
+            launch(puzzle: puzzle)
+            let keypad = app.buttons["Digit1"]
+            XCTAssertTrue(keypad.waitForExistence(timeout: 10))
+            let board = puzzleGridFrame
+            app.buttons["Hint"].tap()
+            let steps = app.buttons["Show steps"]
+            XCTAssertTrue(steps.waitForExistence(timeout: 5))
+            XCTAssertEqual(puzzleGridFrame, board, "Opening a hint moved the grid")
+            steps.tap()
+            XCTAssertEqual(puzzleGridFrame, board, "Showing evidence moved the grid")
+            app.buttons["Dismiss hint"].tap()
+            XCTAssertTrue(keypad.isHittable)
+            XCTAssertEqual(puzzleGridFrame, board, "Dismissing a hint moved the grid")
+            app.terminate()
+        }
     }
 
     func testLandscapeKeepsNumberEntryAndHintsReachable() {
