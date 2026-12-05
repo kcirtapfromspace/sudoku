@@ -41,6 +41,37 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(app.buttons["Continue"].waitForExistence(timeout: 10))
     }
 
+    func testDigitWalkthroughShowsOrderedDeductionsAndDismissesBackToHint() {
+        launch(puzzle: "8...5......36....5.75.9.2...5...7.......457.....1..53.5.1....68..85...1..9....45.")
+        app.buttons["Hint"].tap()
+        app.buttons["ShowDigitWalkthrough"].tap()
+        let progress = app.staticTexts["Deduction 1 of 26"]
+        XCTAssertTrue(progress.waitForExistence(timeout: 30))
+        app.buttons["Explain this deduction"].tap()
+        XCTAssertTrue(app.buttons["Next proof step"].exists)
+        app.buttons["Next deduction"].tap()
+        XCTAssertTrue(app.staticTexts["Deduction 2 of 26"].exists)
+        XCTAssertTrue(app.staticTexts["Rule out 9 in r2c7"].exists)
+        app.buttons["Previous deduction"].tap()
+        XCTAssertTrue(progress.exists)
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["ShowDigitWalkthrough"].exists)
+    }
+
+    func testRatingShowsLogicalAndSearchPositionsOnAReadOnlyBoard() {
+        launch(puzzle: "8..........36...7..7..9.2...5...7.......457.....1...3...1....68..85...1..9....4..")
+        let original = app.buttons["Cell_0_1"].value as? String
+        app.buttons["PuzzleRating"].tap()
+        app.buttons["Show the hardest step"].tap()
+        XCTAssertTrue(app.staticTexts["Hardest logical step"].waitForExistence(timeout: 90))
+        app.buttons["Show search position"].tap()
+        XCTAssertTrue(app.staticTexts["First use of search"].exists)
+        XCTAssertTrue(app.staticTexts["Backtracking · SE 11.0"].exists)
+        app.buttons["Show hardest logical step"].tap()
+        app.buttons["Done"].tap()
+        XCTAssertEqual(app.buttons["Cell_0_1"].value as? String, original)
+    }
+
     func testLibraryReplayAndRetryOpenTheOriginalBoard() {
         launch(puzzle: puzzle)
         let cell = app.buttons["Cell_0_2"]

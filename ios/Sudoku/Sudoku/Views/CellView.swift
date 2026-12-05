@@ -32,6 +32,7 @@ struct CellView: View {
     var hintRole: HintCellRole = .none
     var hintDigits: Set<Int>?
     var isHintElimination = false
+    var struckDigits: Set<Int>?
     var highlightedNumber: Int = 0
     let size: CGFloat
 
@@ -119,7 +120,7 @@ struct CellView: View {
                         let isHighlighted = candidates.contains(num) && highlightedNumber > 0 && num == highlightedNumber
                         Text(candidates.contains(num) ? "\(num)" : " ")
                             .font(.system(size: fontSize, weight: isHighlighted || isHint ? .bold : .medium, design: .monospaced))
-                            .strikethrough(isHint && isHintElimination && candidates.contains(num))
+                            .strikethrough(isHint && isHintElimination && (struckDigits ?? candidates).contains(num))
                             .foregroundStyle(isHint ? Color.primary : (isHighlighted ? Color.accentColor : Color.secondary.opacity(opacity)))
                             .frame(width: size / 3, height: size / 3)
                     }

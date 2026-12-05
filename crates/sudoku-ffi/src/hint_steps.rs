@@ -59,7 +59,7 @@ fn digits_text(digits: &[u8]) -> String {
         .join(", ")
 }
 fn candidates(grid: &Grid, cell: usize) -> Vec<u8> {
-    grid.compute_candidates(position(cell)).iter().collect()
+    grid.get_candidates(position(cell)).iter().collect()
 }
 fn pencil_marks(grid: &Grid, cells: &[usize]) -> Vec<HintMark> {
     cells
@@ -72,6 +72,16 @@ fn single_steps(grid: &Grid, cell: usize, digit: u8, technique: Technique) -> Ve
     let pos = position(cell);
     let sectors = [pos.row, 9 + pos.col, 18 + pos.box_index()];
     if technique == Technique::NakedSingle && candidates(grid, cell) == [digit] {
+        if grid.compute_candidates(pos) != grid.get_candidates(pos) {
+            return vec![step(
+                "Check the remaining candidate",
+                format!(
+                    "Earlier deductions leave only {digit} in {}.",
+                    location(cell)
+                ),
+                vec![mark(cell, [digit])],
+            )];
+        }
         let mut remaining: Vec<_> = (1..=9).collect();
         let mut steps = Vec::new();
         for sector in sectors {
@@ -206,7 +216,7 @@ fn pattern_steps(grid: &Grid, hint: &Hint, cell: usize) -> Vec<HintStep> {
                 let mut cells: Vec<_> = sectors
                     .iter()
                     .flat_map(|&s| SudokuGame::sector_cells(s))
-                    .filter(|&c| grid.compute_candidates(position(c)).contains(*digit))
+                    .filter(|&c| grid.get_candidates(position(c)).contains(*digit))
                     .collect();
                 cells.sort_unstable();
                 cells.dedup();
@@ -279,7 +289,7 @@ fn pattern_steps(grid: &Grid, hint: &Hint, cell: usize) -> Vec<HintStep> {
                 let cells: std::collections::BTreeSet<_> = als_chain
                     .iter()
                     .flat_map(|group| &group.cells)
-                    .filter(|&&c| grid.compute_candidates(position(c)).contains(digit))
+                    .filter(|&&c| grid.get_candidates(position(c)).contains(digit))
                     .copied()
                     .collect();
                 if !cells.is_empty() {

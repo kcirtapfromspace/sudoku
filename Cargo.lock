@@ -1288,7 +1288,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "sudoku-core"
 version = "0.1.0"
-source = "git+https://github.com/kcirtapfromspace/sudoku-core.git?tag=v0.2.2#f59f7c839dd6a488c80c44010b6af624ed4580c2"
+source = "git+https://github.com/kcirtapfromspace/sudoku-core.git?tag=v0.2.3#b03fcf88b08e0a91760d2c6b0a5d7f08e07a667f"
 dependencies = [
  "getrandom 0.2.17",
  "serde",

@@ -51,6 +51,7 @@
 		A7D834EE61BD2E3DDF5D1A6C /* QRCodeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F5A0CCAA2083D7963422B53 /* QRCodeView.swift */; };
 		AA2B33BC666D282E8B07062A /* CompletionScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA56637F8D354E43FF3226D9 /* CompletionScreenTests.swift */; };
 		AB97975A72144224CD906808 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3B899CF657A96412F1220E34 /* PrivacyInfo.xcprivacy */; };
+		AE3A19878D9F8987E5DE9A7A /* DeductionWalkthroughView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E016A69DDA69178EBDD9CECC /* DeductionWalkthroughView.swift */; };
 		B37FD2D1499C45FFC14B4498 /* PuzzleOCRService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A1440F516DF4C90A8D92B5 /* PuzzleOCRService.swift */; };
 		B463F4C229827901EA86A192 /* SudokuApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE1F7E4A124E1E6523353A9A /* SudokuApp.swift */; };
 		B65A371ABA4D8FEA45AD3C7E /* PostHogService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F0AC203BE44C25843D1D750 /* PostHogService.swift */; };
@@ -153,6 +154,7 @@
 		D3F8EA0842721406216DB3F5 /* GameplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameplayTests.swift; sourceTree = "<group>"; };
 		D7B70116407782179275FE99 /* GameCenterManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameCenterManager.swift; sourceTree = "<group>"; };
 		D9F1A00416E00D459B8B96AC /* GameManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameManagerTests.swift; sourceTree = "<group>"; };
+		E016A69DDA69178EBDD9CECC /* DeductionWalkthroughView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeductionWalkthroughView.swift; sourceTree = "<group>"; };
 		E182D48569A68DAB597096CB /* TelemetryServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TelemetryServiceTests.swift; sourceTree = "<group>"; };
 		E2B8111C142D1E948BAC29F9 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E80DBB727F8F82EDD8C3ABFB /* ModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelTests.swift; sourceTree = "<group>"; };
@@ -302,6 +304,7 @@
 				556003B084CE300A72D65DBD /* CellView.swift */,
 				19E18CB6390B97F267041882 /* ConfirmationGridView.swift */,
 				336003ADD5BA9ED5B4FCBACE /* ContentView.swift */,
+				E016A69DDA69178EBDD9CECC /* DeductionWalkthroughView.swift */,
 				6250D7B32A775F934DF31B82 /* GameHistoryView.swift */,
 				B98B31F0CE963EC1CD01AA8D /* GameView.swift */,
 				7C655A4BF5C47359EC66D564 /* GridView.swift */,
@@ -498,6 +501,7 @@
 				A626DCB6ED68AED72A8CC9A3 /* CellView.swift in Sources */,
 				4A55DC4712D6EFF887C323B2 /* ConfirmationGridView.swift in Sources */,
 				2016B849A2DCBB7187F84DB8 /* ContentView.swift in Sources */,
+				AE3A19878D9F8987E5DE9A7A /* DeductionWalkthroughView.swift in Sources */,
 				CA5A08F703AD59475556F1CD /* FoundPuzzleIndex.swift in Sources */,
 				1CEA4AD0F539A8F46F815EAC /* GameCenterManager.swift in Sources */,
 				EE711ADDBB80B24E8C434E8F /* GameHistory.swift in Sources */,
@@ -742,7 +746,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 202612050510;
+				CURRENT_PROJECT_VERSION = 202612051950;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = 67C7724279;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -762,7 +766,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 1.1.9;
+				MARKETING_VERSION = 1.1.10;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -809,7 +813,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 202612050510;
+				CURRENT_PROJECT_VERSION = 202612051950;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = 67C7724279;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -823,7 +827,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
-				MARKETING_VERSION = 1.1.9;
+				MARKETING_VERSION = 1.1.10;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
