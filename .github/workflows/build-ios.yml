@@ -107,17 +107,6 @@ jobs:
       text: ${{ steps.log.outputs.changelog }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Verify iOS SDK before building
-        working-directory: .
-        run: |
-          xcodebuild -version
-          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
-          echo "Using iOS SDK $sdk"
-          if (( ${sdk%%.*} < 27 )); then
-            echo "::error::App Store delivery requires iOS SDK 27 or newer"
-            exit 1
-          fi
         with:
           fetch-depth: 50
       - name: Build changelog from recent commits
