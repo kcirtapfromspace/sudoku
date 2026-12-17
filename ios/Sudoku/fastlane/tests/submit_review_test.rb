@@ -55,6 +55,13 @@ class SubmitReviewTest < Minitest::Test
     assert_equal false, submission[:precheck_include_in_app_purchases]
   end
 
+  def test_automatic_release_requires_explicit_opt_in
+    ["true", "false"].each do |flag|
+      @harness.lanes[:submit_review].call(version: "1.1.12", build_number: "123", release_notes: "Faster puzzles.", automatic_release: flag)
+      assert_equal flag == "true", @harness.submissions.last[:automatic_release]
+    end
+  end
+
   def test_missing_version_or_build_cannot_select_an_unintended_latest_build
     [{}, { version: "1.1.4" }, { build_number: "202610192200" }].each do |options|
       assert_raises(ArgumentError) { @harness.lanes[:submit_review].call(options) }
