@@ -113,6 +113,56 @@ final class GameplayTests: XCTestCase {
         XCTAssertFalse(game.canRedo)
     }
 
+    func testErasingBlankCellPreservesRedoHistory() async throws {
+        let game = try fixture()
+        game.selectCell(row: 0, col: 2)
+        game.enterNumber(4)
+        game.undo()
+        game.clearSelectedCell()
+        XCTAssertFalse(game.canUndo)
+        XCTAssertTrue(game.canRedo)
+        game.redo()
+        XCTAssertEqual(game.cells[0][2].value, 4)
+    }
+
+    func testCandidateHintsAndCountsTrackMovesUndoAndRedo() async throws {
+        let game = try fixture()
+        let counts = game.numberCounts
+        XCTAssertEqual(game.getValidCandidates(row: 0, col: 2), [1, 2, 4])
+        XCTAssertEqual(game.getValidCandidates(row: 0, col: 5), [2, 4, 6, 8])
+        game.selectCell(row: 0, col: 2)
+        game.enterNumber(4)
+        XCTAssertEqual(game.numberCounts[3], counts[3] + 1)
+        XCTAssertTrue(game.getValidCandidates(row: 0, col: 2).isEmpty)
+        XCTAssertEqual(game.getValidCandidates(row: 0, col: 5), [2, 6, 8])
+        game.undo()
+        XCTAssertEqual(game.numberCounts, counts)
+        XCTAssertEqual(game.getValidCandidates(row: 0, col: 5), [2, 4, 6, 8])
+        game.redo()
+        XCTAssertEqual(game.getValidCandidates(row: 0, col: 5), [2, 6, 8])
+        game.clearSelectedCell()
+        XCTAssertEqual(game.getValidCandidates(row: 0, col: 5), [2, 4, 6, 8])
+    }
+
+    func testOneShotNotesOnlyApplyToTheLongPressedEmptyCell() async throws {
+        let game = try fixture()
+        game.selectCell(row: 0, col: 0)
+        game.enterTemporaryNoteMode()
+        XCTAssertEqual(game.inputMode, .normal)
+        game.selectCell(row: 0, col: 2)
+        game.enterTemporaryNoteMode()
+        game.selectCell(row: 0, col: 3)
+        game.enterNumber(6)
+        XCTAssertEqual(game.cells[0][3].value, 6)
+        game.enterTemporaryNoteMode()
+        XCTAssertEqual(game.inputMode, .normal)
+        game.inputMode = .candidate
+        game.selectCell(row: 0, col: 2)
+        game.enterTemporaryNoteMode()
+        game.clearSelection()
+        XCTAssertEqual(game.inputMode, .candidate)
+    }
+
     func testTemporaryNotesRevertAndNewEditsDiscardRedo() async throws {
         let game = try fixture()
         game.selectCell(row: 0, col: 2)

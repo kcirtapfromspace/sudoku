@@ -101,14 +101,11 @@ class GameViewModel: ObservableObject {
         mistakeLimitEnabled && mistakes >= maxMistakes
     }
 
-    var numberCounts: [Int] {
-        let data = game.getNumberCounts()
-        return data.map { Int($0) }
-    }
+    private(set) var numberCounts = Array(repeating: 0, count: 9)
+    private(set) var completedNumbers: Set<Int> = []
 
-    var completedNumbers: Set<Int> {
-        Set(numberCounts.enumerated().compactMap { $0.element >= 9 ? $0.offset + 1 : nil })
-    }
+    // Ghost notes and single highlighting share the same engine query across redraws.
+    private var validCandidates: [Int: Set<Int>] = [:]
 
     /// Value of the currently selected cell (0 if no selection or cell is empty)
     var selectedValue: Int {
@@ -153,6 +150,7 @@ class GameViewModel: ObservableObject {
     /// Sync local state from the Rust engine
     private func syncFromEngine() {
         let cellStates = game.getAllCells()
+        var counts = Array(repeating: 0, count: 9)
 
         // Convert flat array to 2D grid
         var newCells = (0..<9).map { row in
@@ -161,6 +159,7 @@ class GameViewModel: ObservableObject {
         for state in cellStates {
             let row = Int(state.row)
             let col = Int(state.col)
+            if state.value > 0 { counts[Int(state.value) - 1] += 1 }
 
             // Use the correct candidate source based on whether we're using auto-fill
             let candidates: Set<Int>
@@ -184,6 +183,9 @@ class GameViewModel: ObservableObject {
             newCells[row][col] = cell
         }
 
+        validCandidates.removeAll(keepingCapacity: true)
+        numberCounts = counts
+        completedNumbers = Set(counts.indices.filter { counts[$0] >= 9 }.map { $0 + 1 })
         cells = newCells
         mistakes = Int(game.getMistakes())
         hintsUsed = Int(game.getHintsUsed())
@@ -203,11 +205,15 @@ class GameViewModel: ObservableObject {
 
     func selectCell(row: Int, col: Int) {
         guard (0..<9).contains(row), (0..<9).contains(col) else { return }
+        if selectedCell?.row != row || selectedCell?.col != col {
+            endTemporaryNoteMode()
+        }
         selectedCell = (row, col)
         clearHint()
     }
 
     func clearSelection() {
+        endTemporaryNoteMode()
         selectedCell = nil
     }
 
@@ -225,9 +231,7 @@ class GameViewModel: ObservableObject {
             guard (1...9).contains(number) else { return }
             toggleCandidate(number, at: selected.row, col: selected.col)
             // Revert from temporary mode after entering one note
-            if inputMode == .temporaryCandidate {
-                inputMode = modeBeforeTemporary
-            }
+            endTemporaryNoteMode()
         } else {
             setValue(number, at: selected.row, col: selected.col)
         }
@@ -235,10 +239,14 @@ class GameViewModel: ObservableObject {
 
     /// Enter temporary candidate mode (for long-press)
     func enterTemporaryNoteMode() {
-        if inputMode != .temporaryCandidate {
-            modeBeforeTemporary = inputMode
-            inputMode = .temporaryCandidate
-        }
+        guard !isComplete, !isGameOver, inputMode != .temporaryCandidate,
+              let selectedCell, cells[selectedCell.row][selectedCell.col].isEmpty else { return }
+        modeBeforeTemporary = inputMode
+        inputMode = .temporaryCandidate
+    }
+
+    private func endTemporaryNoteMode() {
+        if inputMode == .temporaryCandidate { inputMode = modeBeforeTemporary }
     }
 
     private func setValue(_ value: Int, at row: Int, col: Int) {
@@ -408,7 +416,7 @@ class GameViewModel: ObservableObject {
     func clearSelectedCell() {
         guard !isComplete, !isGameOver, let selected = selectedCell else { return }
         let cell = cells[selected.row][selected.col]
-        if cell.isGiven { return }
+        guard !cell.isGiven, !cell.isEmpty || !cell.candidates.isEmpty else { return }
         recordUndo()
         userCandidates[selected.row][selected.col] = []
 
@@ -487,8 +495,12 @@ class GameViewModel: ObservableObject {
     }
 
     func getValidCandidates(row: Int, col: Int) -> Set<Int> {
-        let data = game.getValidCandidates(row: UInt8(row), col: UInt8(col))
-        return Self.dataToSet(data)
+        guard cells[row][col].isEmpty else { return [] }
+        let index = row * 9 + col
+        if let cached = validCandidates[index] { return cached }
+        let values = Self.dataToSet(game.getValidCandidates(row: UInt8(row), col: UInt8(col)))
+        validCandidates[index] = values
+        return values
     }
 
     /// Remove invalid candidates (Check Notes feature)
@@ -533,8 +545,12 @@ class GameViewModel: ObservableObject {
 
     // MARK: - Undo/Redo
 
+    private var visibleNotes: [[Set<Int>]] {
+        usingAutoFill ? cells.map { $0.map(\.candidates) } : userCandidates
+    }
+
     private func snapshot() -> BoardSnapshot {
-        BoardSnapshot(engine: serializedBoard(), candidates: usingAutoFill ? cells.map { $0.map(\.candidates) } : userCandidates,
+        BoardSnapshot(engine: serializedBoard(), candidates: visibleNotes,
                       showCandidates: showCandidates, usingAutoFill: usingAutoFill,
                       rowFillOrder: rowFillOrder, colFillOrder: colFillOrder, boxFillOrder: boxFillOrder,
                       completedRows: completedRows, completedCols: completedCols, completedBoxes: completedBoxes)
@@ -640,6 +656,7 @@ class GameViewModel: ObservableObject {
             seRating: engineHint.seRating,
             involvedCells: engineHint.involvedCells.map { (row: Int($0.row), col: Int($0.col)) }
         )
+        endTemporaryNoteMode()
         selectedCell = (Int(engineHint.row), Int(engineHint.col))
         hintStepIndex = nil
         updateHintCellRoles()
@@ -756,7 +773,7 @@ class GameViewModel: ObservableObject {
     }
 
     func isNakedSingle(row: Int, col: Int) -> Bool {
-        return game.isNakedSingle(row: UInt8(row), col: UInt8(col))
+        getValidCandidates(row: row, col: col).count == 1
     }
 
     // MARK: - Puzzle Fingerprint
@@ -787,11 +804,16 @@ class GameViewModel: ObservableObject {
     // MARK: - Serialization
 
     /// Store original givens separately: the FFI serializer otherwise promotes player moves to givens.
-    private func serializedBoard() -> String {
+    private func boardDictionary() -> [String: Any] {
         // The engine serializer guarantees a JSON object; silently saving an empty object would lose the puzzle.
         var dictionary = (try! JSONSerialization.jsonObject(with: Data(game.serialize().utf8))) as! [String: Any]
         dictionary["playerValues"] = cells.flatMap { $0.map(\.value) }
         dictionary["puzzle"] = getPuzzleFingerprint()
+        return dictionary
+    }
+
+    private func serializedBoard() -> String {
+        let dictionary = boardDictionary()
         let data = try! JSONSerialization.data(withJSONObject: dictionary, options: .sortedKeys)
         return String(decoding: data, as: UTF8.self)
     }
@@ -824,12 +846,12 @@ class GameViewModel: ObservableObject {
     }
 
     func serialize() -> String {
-        var dictionary = (try! JSONSerialization.jsonObject(with: Data(serializedBoard().utf8))) as! [String: Any]
+        var dictionary = boardDictionary()
         dictionary["elapsedTime"] = elapsedTime
         dictionary["swiftDifficulty"] = difficulty.rawValue
         dictionary["swiftMistakes"] = mistakes
         dictionary["swiftHintsUsed"] = hintsUsed
-        dictionary["notes"] = snapshot().candidates.map { $0.map { $0.sorted() } }
+        dictionary["notes"] = visibleNotes.map { $0.map { $0.sorted() } }
         dictionary["showCandidates"] = showCandidates
         dictionary["usingAutoFill"] = usingAutoFill
         let data = try! JSONSerialization.data(withJSONObject: dictionary, options: .sortedKeys)

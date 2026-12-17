@@ -27,6 +27,7 @@ struct NumberPadView: View {
                 }
                 .buttonStyle(NumberPadButtonStyle(isCompleted: false))
                 .accessibilityLabel("Erase cell")
+                .keyboardShortcut("0", modifiers: [])
                 .accessibilityIdentifier("KeypadErase")
             }
         }
@@ -47,6 +48,7 @@ struct NumberPadView: View {
         }
         .buttonStyle(NumberPadButtonStyle(isCompleted: isCompleted))
         .disabled(isCompleted && game.inputMode == .normal)
+        .keyboardShortcut(KeyEquivalent(Character(String(number))), modifiers: [])
         .accessibilityIdentifier("Digit\(number)")
     }
 

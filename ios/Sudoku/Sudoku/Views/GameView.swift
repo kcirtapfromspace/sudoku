@@ -387,6 +387,7 @@ struct GameView: View {
             }
             .disabled(!game.canUndo)
             .accessibilityLabel("Undo")
+            .keyboardShortcut("z", modifiers: .command)
             .accessibilityIdentifier("Undo")
 
             Button {
@@ -397,6 +398,7 @@ struct GameView: View {
             }
             .disabled(!game.canRedo)
             .accessibilityLabel("Redo")
+            .keyboardShortcut("z", modifiers: [.command, .shift])
             .accessibilityIdentifier("Redo")
 
             Button {
@@ -483,9 +485,9 @@ struct GameView: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.bordered)
-        .tint(game.inputMode == .candidate ? .orange : nil)
+        .tint(game.inputMode.isNotesMode ? .orange : nil)
         .accessibilityLabel("Notes")
-        .accessibilityValue(game.inputMode == .candidate ? "On" : "Off")
+        .accessibilityValue(game.inputMode == .temporaryCandidate ? "One note" : (game.inputMode.isNotesMode ? "On" : "Off"))
         .accessibilityIdentifier("NotesMode")
     }
 

@@ -29,6 +29,21 @@ final class ScreenshotTests: XCTestCase {
         app.launch()
     }
 
+    func testHardwareKeyboardEditsSelectedCell() {
+        launch(puzzle: puzzle)
+        let cell = app.buttons["Cell_0_2"]
+        XCTAssertTrue(cell.waitForExistence(timeout: 10))
+        cell.tap()
+        app.typeKey("4", modifierFlags: [])
+        XCTAssertEqual(cell.value as? String, "4")
+        app.typeKey("z", modifierFlags: .command)
+        XCTAssertEqual(cell.value as? String, "Empty")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        XCTAssertEqual(cell.value as? String, "4")
+        app.typeKey("0", modifierFlags: [])
+        XCTAssertEqual(cell.value as? String, "Empty")
+    }
+
     func testPlaceThePreviewedHintCompletesThePuzzle() {
         launch(puzzle: almostComplete)
         let hint = app.buttons["Hint"]
