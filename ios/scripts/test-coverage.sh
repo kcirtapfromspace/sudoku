@@ -69,7 +69,9 @@ devices = json.load(open(sys.argv[1]))["devices"]
 def version(runtime):
     return tuple(map(int, re.findall(r"\d+", runtime)))
 for runtime in sorted(devices, key=version, reverse=True):
-    if ".iOS-" not in runtime:
+    # Hardware-specific runtimes (such as iOS-27-2-iPhone19-4) can sort
+    # before the general iOS runtime and expose a different UI layout.
+    if not re.search(r"\.iOS-\d+(?:-\d+)*$", runtime):
         continue
     for device in devices[runtime]:
         if device.get("isAvailable") and device["name"].startswith("iPhone") and device.get("udid"):
@@ -90,7 +92,9 @@ devices = json.load(open(sys.argv[1]))["devices"]
 def version(runtime):
     return tuple(map(int, re.findall(r"\d+", runtime)))
 for runtime in sorted(devices, key=version, reverse=True):
-    if ".iOS-" not in runtime:
+    # Hardware-specific runtimes (such as iOS-27-2-iPhone19-4) can sort
+    # before the general iOS runtime and expose a different UI layout.
+    if not re.search(r"\.iOS-\d+(?:-\d+)*$", runtime):
         continue
     for device in devices[runtime]:
         if device.get("isAvailable") and device["name"].startswith("iPhone") and device.get("deviceTypeIdentifier"):

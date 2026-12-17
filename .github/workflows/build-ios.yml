@@ -39,7 +39,7 @@ jobs:
   build:
     name: iOS tests and coverage
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - uses: actions/checkout@v4
@@ -81,7 +81,7 @@ jobs:
       - name: Test all iOS suites and enforce production coverage
         env:
           SUDOKU_CI_REUSE_SIM: '1'
-          SUDOKU_CI_PARALLEL_TESTS: '1'
+          SUDOKU_CI_PARALLEL_TESTS: '0'
         run: ./ios/scripts/test-coverage.sh
 
       - name: Upload test results and coverage, including failures
