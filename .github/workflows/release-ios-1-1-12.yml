@@ -1,0 +1,135 @@
+name: Release Sudoku 1.1.12 after 1.1.11
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 * * * *'
+
+permissions: {}
+concurrency:
+  group: app-store-review
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      action: ${{ steps.apple.outputs.action }}
+    steps:
+      - name: Check App Store Connect versions and selected builds
+        id: apple
+        env:
+          KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        shell: ruby {0}
+        run: |
+          require "openssl"
+          require "net/http"
+          require "base64"
+          require "json"
+          def encode(data)
+            Base64.urlsafe_encode64(data, padding: false)
+          end
+          now = Time.now.to_i
+          header = {alg: "ES256", kid: ENV.fetch("KEY_ID"), typ: "JWT"}
+          payload = {iss: ENV.fetch("ISSUER"), iat: now - 10, exp: now + 300, aud: "appstoreconnect-v1"}
+          message = [header, payload].map { |part| encode(part.to_json) }.join(".")
+          key = OpenSSL::PKey.read(Base64.decode64(ENV.fetch("KEY")))
+          sig = OpenSSL::ASN1.decode(key.sign("SHA256", message)).value.map { |n| n.value.to_s(2).rjust(32, "\0") }.join
+          @token = message + "." + encode(sig)
+          def get(path)
+            uri = URI("https://api.appstoreconnect.apple.com/v1/" + path)
+            req = Net::HTTP::Get.new(uri)
+            req["Authorization"] = "Bearer " + @token
+            response = Net::HTTP.start(uri.host, uri.port, use_ssl: true) { |http| http.request(req) }
+            abort "App Store Connect HTTP #{response.code}" unless response.is_a?(Net::HTTPSuccess)
+            JSON.parse(response.body).fetch("data")
+          end
+          build_query = URI.encode_www_form("filter[app]" => "6758485043", "filter[version]" => "202612170842")
+          builds = get("builds?" + build_query)
+          abort "Expected one TestFlight build" unless builds.size == 1
+          attrs = builds.first.fetch("attributes")
+          puts "TestFlight #{attrs['version']} processing state #{attrs['processingState']}"
+          if attrs["processingState"] == "PROCESSING"
+            File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |f| f.puts "action=wait" }
+            exit 0
+          end
+          abort "TestFlight build unavailable" unless attrs["processingState"] == "VALID" && !attrs["expired"]
+          def version(number, build)
+            query = URI.encode_www_form("filter[platform]" => "IOS", "filter[versionString]" => number)
+            items = get("apps/6758485043/appStoreVersions?" + query)
+            return nil if items.empty?
+            item = items.fetch(0)
+            attrs = item.fetch("attributes")
+            abort "Version mismatch" unless items.size == 1 && attrs["versionString"] == number && attrs["platform"] == "IOS"
+            current = get("appStoreVersions/#{item.fetch('id')}/build")
+            abort "Unexpected build for #{number}" unless current&.dig("attributes", "version") == build
+            state = attrs["appStoreState"] || attrs["appVersionState"]
+            puts "#{number} (#{build}) #{state} #{attrs['releaseType']}"
+            [state, attrs["releaseType"]]
+          end
+          current, release = version("1.1.12", "202612170842")
+          if current
+            abort "Check existing 1.1.12 submission" unless %w[WAITING_FOR_REVIEW IN_REVIEW PENDING_APPLE_RELEASE PROCESSING_FOR_APP_STORE PROCESSING_FOR_DISTRIBUTION READY_FOR_SALE READY_FOR_DISTRIBUTION].include?(current) && release == "AFTER_APPROVAL"
+            action = "done"
+          else
+            previous, = version("1.1.11", "202612170558")
+            case previous
+            when "READY_FOR_SALE", "READY_FOR_DISTRIBUTION"
+              action = "submit"
+            when "WAITING_FOR_REVIEW", "IN_REVIEW", "PENDING_APPLE_RELEASE", "PROCESSING_FOR_APP_STORE", "PROCESSING_FOR_DISTRIBUTION"
+              action = "wait"
+            else
+              abort "Check 1.1.11 review before continuing"
+            end
+          end
+          puts "Decision: #{action}"
+          File.open(ENV.fetch("GITHUB_OUTPUT"), "a") { |f| f.puts "action=#{action}" }
+
+  submit:
+    needs: check
+    if: needs.check.outputs.action == 'submit'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ios/Sudoku
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a881317afb8443a869d4c8030bcec0d61bdc6a53
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+          working-directory: ios/Sudoku
+      - run: ruby fastlane/tests/submit_review_test.rb
+      - name: Submit the tested build for automatic release after approval
+        env:
+          API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_KEY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY_KEY_FILEPATH: ${{ runner.temp }}/AuthKey.p8
+        run: |
+          umask 077
+          trap 'rm -f "$APP_STORE_CONNECT_API_KEY_KEY_FILEPATH"' EXIT
+          printf '%s' "$API_KEY_BASE64" | base64 --decode > "$APP_STORE_CONNECT_API_KEY_KEY_FILEPATH"
+          unset API_KEY_BASE64
+          bundle exec fastlane submit_review version:1.1.12 build_number:202612170842 automatic_release:true release_notes:"Faster puzzle loading and candidate calculations, with improvements to puzzle generation."
+
+  finish:
+    needs: [check, submit]
+    if: always() && (needs.check.outputs.action == 'done' || needs.submit.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Stop this one-time release queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/release-ios-1-1-12.yml/disable"
